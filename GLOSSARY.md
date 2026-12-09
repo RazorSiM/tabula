@@ -52,6 +52,10 @@ _Avoid_: WYSIWYG, live preview, split pane
 The heading tree of the open note, shown in a collapsible side pane.
 _Avoid_: TOC, sidebar
 
+**Fold**:
+A heading's section — everything under it up to the next heading of the same or a higher level — hidden from Focus mode; the heading's gutter marker turns from `▾` to `▸`. View state only: the note's bytes, its exports and its history never change, and the caret is never hidden.
+_Avoid_: collapse, toggle heading, outline
+
 **All Notes**:
 The browsable list of every note — recent first, fuzzy-filterable — the Palette's big brother, opened with `Ctrl+O`.
 _Avoid_: library, archive

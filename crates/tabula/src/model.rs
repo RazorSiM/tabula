@@ -452,6 +452,74 @@ fn is_table_block(content: &str) -> bool {
         })
 }
 
+/// The section a Fold (GLOSSARY) of the heading at `index` hides, as indices into `spans`:
+/// every span after the heading up to the next heading of the same or a higher level (as many
+/// `#` or fewer), or the note's end. Empty when `index` is not a heading's span.
+pub fn section_of(spans: &[BlockSpan], index: usize) -> Range<usize> {
+    let Some(BlockKind::Heading(level)) = spans.get(index).map(|s| s.kind) else {
+        return index..index;
+    };
+    let end = spans[index + 1..]
+        .iter()
+        .position(|s| matches!(s.kind, BlockKind::Heading(l) if l <= level))
+        .map_or(spans.len(), |i| index + 1 + i);
+    index + 1..end
+}
+
+/// Whether the span at `index` is a heading with something to fold: a block with content in its
+/// section (blank blocks alone fold nothing).
+pub fn is_foldable(spans: &[BlockSpan], index: usize) -> bool {
+    spans[section_of(spans, index)]
+        .iter()
+        .any(|s| !s.content.is_empty())
+}
+
+/// The index of the heading span opening at `start` — what a Fold is keyed by.
+fn heading_at(spans: &[BlockSpan], start: usize) -> Option<usize> {
+    spans
+        .iter()
+        .position(|s| s.content.start == start && matches!(s.kind, BlockKind::Heading(_)))
+}
+
+/// The index of the block holding `offset` within `spans`. An offset in a block's tail (the
+/// separator — unreachable through the model's motions, but a plain byte offset can land
+/// there) counts as that block's end.
+fn block_at(spans: &[BlockSpan], offset: usize) -> usize {
+    for (i, span) in spans.iter().enumerate() {
+        if offset >= span.content.start && offset <= span.content.end {
+            return i;
+        }
+    }
+    let mut index = spans.len().saturating_sub(1);
+    for (i, span) in spans.iter().enumerate() {
+        if offset < span.tail.end {
+            index = i;
+            break;
+        }
+    }
+    index
+}
+
+/// What an edit changed between `old` and `new`: the range of `old` it replaced and how many
+/// bytes `new` holds in its place — everything between the two sources' common prefix and
+/// common suffix. Undo restores a whole source; this is the edit that restore amounts to.
+fn changed_range(old: &str, new: &str) -> (Range<usize>, usize) {
+    let prefix = old
+        .bytes()
+        .zip(new.bytes())
+        .take_while(|(a, b)| a == b)
+        .count();
+    let room = old.len().min(new.len()) - prefix;
+    let suffix = old
+        .bytes()
+        .rev()
+        .zip(new.bytes().rev())
+        .take(room)
+        .take_while(|(a, b)| a == b)
+        .count();
+    (prefix..old.len() - suffix, new.len() - prefix - suffix)
+}
+
 /// The authoritative buffer and everything that moves through it.
 #[derive(Clone, Debug)]
 pub struct EditorModel {
@@ -472,6 +540,10 @@ pub struct EditorModel {
     pending_compose: Option<Snapshot>,
     /// Tracks contiguous typing/backspacing for undo coalescing.
     last_edit: Option<EditGroup>,
+    /// Folds (GLOSSARY): the content start of every folded heading. View state, never bytes —
+    /// edits carry each one along with its heading ([`splice`](Self::splice),
+    /// [`restore`](Self::restore)), and one that no longer opens a heading is gone.
+    folds: Vec<usize>,
 }
 
 impl EditorModel {
@@ -491,6 +563,7 @@ impl EditorModel {
             marked: None,
             pending_compose: None,
             last_edit: None,
+            folds: Vec::new(),
         };
         model.caret = model.snap_to_block_position(caret);
         model.anchor = model.caret;
@@ -674,23 +747,9 @@ impl EditorModel {
         }
     }
 
-    /// The index of the block holding the caret within `spans`. A caret in a block's tail
-    /// (the separator — unreachable through this model's motions, but a
-    /// plain byte offset can land there) counts as that block's end.
+    /// The index of the block holding the caret within `spans` (see [`block_at`]).
     pub fn active_block_in(&self, spans: &[BlockSpan]) -> usize {
-        for (i, span) in spans.iter().enumerate() {
-            if self.caret >= span.content.start && self.caret <= span.content.end {
-                return i;
-            }
-        }
-        let mut index = spans.len().saturating_sub(1);
-        for (i, span) in spans.iter().enumerate() {
-            if self.caret < span.tail.end {
-                index = i;
-                break;
-            }
-        }
-        index
+        block_at(spans, self.caret)
     }
 
     pub fn active_block(&self) -> usize {
@@ -766,6 +825,7 @@ impl EditorModel {
     }
 
     fn move_to(&mut self, target: usize, extend: bool) {
+        let target = self.past_folds(target);
         if extend {
             self.extend_selection(target);
         } else {
@@ -899,6 +959,123 @@ impl EditorModel {
         self.move_to(target, extend);
     }
 
+    // ---- Folds (GLOSSARY). View state over the bytes: none of these touch the source or the
+    // history, and the caret is never out of sight. ----
+
+    /// Whether the heading opening at `start` (its span's content start) is folded.
+    pub fn is_folded(&self, start: usize) -> bool {
+        self.folds.contains(&start)
+    }
+
+    /// Which of `spans` the folds hide: the section of every folded heading not itself hidden,
+    /// unless that section holds the caret — a fold never hides it, whatever put it there (a
+    /// jump, an edit, the IME), and folds the section again once it has left.
+    pub fn hidden_in(&self, spans: &[BlockSpan]) -> Vec<bool> {
+        let mut hidden = vec![false; spans.len()];
+        if self.folds.is_empty() {
+            return hidden;
+        }
+        let active = self.active_block_in(spans);
+        for (i, span) in spans.iter().enumerate() {
+            if hidden[i] || !self.is_folded(span.content.start) {
+                continue;
+            }
+            let section = section_of(spans, i);
+            if !section.contains(&active) {
+                hidden[section].fill(true);
+            }
+        }
+        hidden
+    }
+
+    /// Folds the section holding the caret — the one under the nearest heading at or above it —
+    /// or opens it when it is folded (see [`toggle_fold_at`](Self::toggle_fold_at)). `false`
+    /// when no heading owns the caret.
+    pub fn toggle_fold(&mut self) -> bool {
+        let spans = self.spans();
+        let active = self.active_block_in(&spans);
+        let Some(heading) = (0..spans.len().min(active + 1))
+            .rev()
+            .find(|&i| matches!(spans[i].kind, BlockKind::Heading(_)))
+        else {
+            return false;
+        };
+        self.toggle_fold_at(spans[heading].content.start)
+    }
+
+    /// Folds the section of the heading opening at `start`, or opens it when it is folded.
+    /// Folding a section that holds the caret brings the caret up to the heading's end, so it
+    /// stays in sight. `false` when `start` opens no heading with anything to fold.
+    pub fn toggle_fold_at(&mut self, start: usize) -> bool {
+        let before = self.folds.len();
+        self.folds.retain(|&f| f != start);
+        if self.folds.len() != before {
+            return true;
+        }
+        let spans = self.spans();
+        let Some(heading) = heading_at(&spans, start).filter(|&i| is_foldable(&spans, i)) else {
+            return false;
+        };
+        self.folds.push(start);
+        if section_of(&spans, heading).contains(&self.active_block_in(&spans)) {
+            self.set_caret(spans[heading].content.end);
+        }
+        true
+    }
+
+    /// Opens every fold — what turning folding off leaves behind.
+    pub fn unfold_all(&mut self) {
+        self.folds.clear();
+    }
+
+    /// Where a motion bound for `target` comes to rest: `target` itself when it is in sight,
+    /// else the near edge of the fold hiding it — past the folded section moving forward, back
+    /// on its heading moving back (or when nothing follows the section). Motions step over a
+    /// fold; a jump into one (Find, the Outline, undo) shows its section while the caret is
+    /// there, and leaves it folded behind it.
+    fn past_folds(&self, target: usize) -> usize {
+        if self.folds.is_empty() {
+            return target;
+        }
+        let spans = self.spans();
+        let hidden = self.hidden_in(&spans);
+        let at = block_at(&spans, target);
+        if !hidden.get(at).copied().unwrap_or(false) {
+            return target;
+        }
+        // The first span before a hidden run is the folded heading that hides it.
+        let heading = (0..at).rev().find(|&i| !hidden[i]).unwrap_or(0);
+        let after = (at + 1..spans.len()).find(|&i| !hidden[i]);
+        match after {
+            Some(i) if target > self.caret => spans[i].content.start,
+            _ => spans[heading].content.end,
+        }
+    }
+
+    /// Carries the folds across an edit that replaced `range` with `inserted` bytes: a fold
+    /// before the edit stays, one after it moves with its heading, one the edit rewrote is
+    /// gone — and so is any left not opening a heading once the bytes have settled.
+    fn shift_folds(&mut self, range: Range<usize>, inserted: usize) {
+        if self.folds.is_empty() {
+            return;
+        }
+        self.folds.retain_mut(|f| {
+            if *f < range.start {
+                true
+            } else if *f >= range.end {
+                *f = *f - range.len() + inserted;
+                true
+            } else {
+                false
+            }
+        });
+        // Raw spans: the caret may not have caught up with the edit yet, and a heading opens
+        // at the same byte with or without the caret's projected blank blocks.
+        let mut spans = Vec::new();
+        Self::collect_raw_spans(&self.source, 0, &mut spans);
+        self.folds.retain(|&f| heading_at(&spans, f).is_some());
+    }
+
     // ---- Edits. Every one pushes the single history. ----
 
     fn snapshot(&self) -> Snapshot {
@@ -991,7 +1168,8 @@ impl EditorModel {
     }
 
     fn splice(&mut self, range: Range<usize>, text: &str) {
-        self.source.replace_range(range, text);
+        self.source.replace_range(range.clone(), text);
+        self.shift_folds(range, text.len());
     }
 
     /// Types `text` over the selection (or at the caret).
@@ -1387,7 +1565,9 @@ impl EditorModel {
     }
 
     fn restore(&mut self, snapshot: Snapshot) {
+        let (changed, inserted) = changed_range(&self.source, &snapshot.source);
         self.source = snapshot.source;
+        self.shift_folds(changed, inserted);
         self.caret = self.snap_to_char(snapshot.caret);
         self.anchor = self.snap_to_char(snapshot.anchor);
         self.marked = None;
@@ -2185,5 +2365,245 @@ mod tests {
         assert_eq!(hits.len(), 2);
         assert_eq!(&s[hits[0].clone()], "café");
         assert_eq!(&s[hits[1].clone()], "CAFÉ");
+    }
+
+    const SECTIONS: &str = "# Visit\n\nIntake notes.\n\n## History\n\nLow back pain, two weeks.\n\n### Earlier episodes\n\nTwo, both resolved.\n\n## Exam\n\nFlexion limited.\n";
+
+    /// The content start of the span opening with `text`.
+    fn start_of(model: &EditorModel, text: &str) -> usize {
+        model.source.find(text).expect("fixture text")
+    }
+
+    /// The content of every span the folds hide, in note order.
+    fn hidden_text(model: &EditorModel) -> Vec<String> {
+        let spans = model.spans();
+        let hidden = model.hidden_in(&spans);
+        spans
+            .iter()
+            .zip(hidden)
+            .filter(|(_, h)| *h)
+            .map(|(s, _)| model.source[s.content.clone()].to_owned())
+            .collect()
+    }
+
+    #[test]
+    fn a_section_runs_to_the_next_heading_of_the_same_or_higher_level() {
+        let spans = EditorModel::new(SECTIONS).spans();
+        assert_eq!(section_of(&spans, 0), 1..8, "the h1 holds the whole note");
+        assert_eq!(
+            section_of(&spans, 2),
+            3..6,
+            "History runs through its h3, up to Exam"
+        );
+        assert_eq!(section_of(&spans, 4), 5..6, "the h3 stops at the next h2");
+        assert_eq!(
+            section_of(&spans, 6),
+            7..8,
+            "the last section runs to the note's end"
+        );
+        assert!(section_of(&spans, 1).is_empty(), "prose opens no section");
+        assert!(section_of(&spans, 99).is_empty());
+    }
+
+    #[test]
+    fn a_fold_hides_the_section_holding_the_caret_and_keeps_the_caret_in_sight() {
+        let mut model = EditorModel::new(SECTIONS);
+        model.set_caret(start_of(&model, "Two, both"));
+        assert!(model.toggle_fold(), "the nearest heading above is the h3");
+        assert_eq!(hidden_text(&model), vec!["Two, both resolved."]);
+        let h3 = start_of(&model, "### Earlier");
+        assert!(model.is_folded(h3));
+        assert_eq!(
+            model.caret,
+            h3 + "### Earlier episodes".len(),
+            "up to the heading's end"
+        );
+
+        // On the folded heading, the same chord opens it again.
+        assert!(model.toggle_fold());
+        assert!(hidden_text(&model).is_empty());
+
+        model.set_caret(start_of(&model, "Low back"));
+        assert!(model.toggle_fold());
+        assert_eq!(
+            hidden_text(&model),
+            vec![
+                "Low back pain, two weeks.",
+                "### Earlier episodes",
+                "Two, both resolved."
+            ]
+        );
+        assert_eq!(model.source, SECTIONS, "a fold never touches the bytes");
+        assert!(
+            model.undo.is_empty() && model.redo.is_empty(),
+            "nor the history"
+        );
+    }
+
+    #[test]
+    fn nothing_folds_without_a_heading_or_a_section() {
+        let mut prose = EditorModel::new("Just prose.\n\nMore prose.");
+        assert!(!prose.toggle_fold());
+        let mut empty = EditorModel::new("## One\n\n## Two\n");
+        assert!(!empty.toggle_fold(), "One's section is empty");
+        assert!(!empty.is_folded(0));
+        let blank = EditorModel::new("## Last\n\n\n\n");
+        let spans = blank.spans();
+        assert!(
+            spans.len() > 1,
+            "the trailing blank lines project blocks of their own"
+        );
+        assert!(
+            !is_foldable(&spans, 0),
+            "but blank blocks alone fold nothing"
+        );
+    }
+
+    #[test]
+    fn a_heading_folds_by_its_start_wherever_the_caret_is() {
+        let mut model = EditorModel::new(SECTIONS);
+        let history = start_of(&model, "## History");
+        let exam = start_of(&model, "## Exam");
+        model.set_caret(start_of(&model, "Flexion"));
+        assert!(model.toggle_fold_at(history), "a click on History's marker");
+        assert_eq!(
+            model.caret,
+            start_of(&model, "Flexion"),
+            "the caret was not in History"
+        );
+        assert!(model.toggle_fold_at(exam));
+        assert_eq!(
+            model.caret,
+            exam + "## Exam".len(),
+            "but was in Exam: up on its heading"
+        );
+        assert!(
+            model.toggle_fold_at(history) && !model.is_folded(history),
+            "and back open"
+        );
+        assert!(
+            !model.toggle_fold_at(start_of(&model, "Intake")),
+            "prose has no marker"
+        );
+    }
+
+    #[test]
+    fn motions_step_over_a_fold_and_a_jump_shows_it_while_the_caret_is_there() {
+        let mut model = EditorModel::new(SECTIONS);
+        let history = start_of(&model, "## History");
+        let history_end = history + "## History".len();
+        let exam = start_of(&model, "## Exam");
+        model.set_caret(history);
+        assert!(model.toggle_fold());
+
+        model.set_caret(history_end);
+        model.right(false);
+        assert_eq!(model.caret, exam, "Right steps over the folded section");
+        model.left(false);
+        assert_eq!(model.caret, history_end, "Left steps back onto the heading");
+        model.move_block_down(false);
+        assert_eq!(model.caret, exam);
+        assert!(
+            model.is_folded(history),
+            "stepping over leaves the fold folded"
+        );
+
+        // Nothing follows Exam's section: a motion into it rests on the heading.
+        model.set_caret(exam);
+        assert!(model.toggle_fold());
+        model.move_doc_end(false);
+        assert_eq!(model.caret, exam + "## Exam".len());
+        assert!(model.is_folded(exam));
+
+        // A jump (Find, the Outline) into a folded section shows it while the caret is there…
+        model.set_caret(start_of(&model, "Two, both"));
+        assert_eq!(
+            hidden_text(&model),
+            vec!["Flexion limited."],
+            "only Exam stays hidden"
+        );
+        // …and the section folds again once the caret has left it.
+        model.set_caret(0);
+        assert_eq!(
+            hidden_text(&model),
+            vec![
+                "Low back pain, two weeks.",
+                "### Earlier episodes",
+                "Two, both resolved.",
+                "Flexion limited.",
+            ]
+        );
+        assert!(model.is_folded(history) && model.is_folded(exam));
+    }
+
+    #[test]
+    fn edits_carry_a_fold_with_its_heading_through_undo_and_redo() {
+        let mut model = EditorModel::new(SECTIONS);
+        let exam = start_of(&model, "## Exam");
+        model.set_caret(exam);
+        assert!(model.toggle_fold());
+
+        model.set_caret(start_of(&model, "Intake notes") + "Intake".len());
+        model.insert(" and consent");
+        assert!(
+            model.is_folded(exam + " and consent".len()),
+            "moved with its heading"
+        );
+        assert_eq!(hidden_text(&model), vec!["Flexion limited."]);
+
+        assert!(model.undo());
+        assert!(model.is_folded(exam), "undo moves it back");
+        assert!(model.redo());
+        assert!(
+            model.is_folded(exam + " and consent".len()),
+            "and redo forward again"
+        );
+    }
+
+    #[test]
+    fn rewriting_a_heading_forgets_its_fold() {
+        let mut model = EditorModel::new(SECTIONS);
+        let exam = start_of(&model, "## Exam");
+        model.set_caret(exam);
+        assert!(model.toggle_fold());
+        model.insert("x");
+        assert!(
+            !model.is_folded(exam) && !model.is_folded(exam + 1),
+            "x## Exam heads nothing"
+        );
+        assert!(hidden_text(&model).is_empty());
+    }
+
+    #[test]
+    fn a_fold_never_hides_the_caret() {
+        let mut model = EditorModel::new(SECTIONS);
+        let history = start_of(&model, "## History");
+        model.set_caret(history);
+        assert!(model.toggle_fold());
+        // A write that bypasses set_caret (the IME's selection range does) still shows the
+        // section the caret is in.
+        model.caret = start_of(&model, "Two, both");
+        model.anchor = model.caret;
+        assert!(hidden_text(&model).is_empty());
+        assert!(
+            model.is_folded(history),
+            "the fold is remembered for when the caret leaves"
+        );
+    }
+
+    #[test]
+    fn changed_range_is_what_lies_between_the_common_prefix_and_suffix() {
+        assert_eq!(changed_range("abcdef", "abXYef"), (2..4, 2));
+        assert_eq!(changed_range("abc", "abc"), (3..3, 0));
+        assert_eq!(
+            changed_range("abc", "xabc"),
+            (0..0, 1),
+            "an insertion at the front"
+        );
+        assert_eq!(
+            changed_range("aaa", "aa"),
+            (2..3, 0),
+            "the suffix never overlaps the prefix"
+        );
     }
 }

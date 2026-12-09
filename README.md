@@ -82,6 +82,7 @@ Use `cargo fmt --all` to apply formatting.
 | `Ctrl+O` | All Notes |
 | `Ctrl+F` | Find in note (`F3` / `Shift+F3` or `Enter` / `Shift+Enter`) |
 | `Ctrl+Shift+O` / `Ctrl+B` | Toggle Outline pane |
+| `Ctrl+.` | Fold or unfold the section under a heading |
 | `Ctrl+Shift+I` | Insert image (or paste `Ctrl+V` / drag-and-drop) |
 | `Ctrl+T` | Theme picker (`G` toggles glass) |
 | `Ctrl+E` | Export Markdown or PDF |

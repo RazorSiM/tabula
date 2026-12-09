@@ -16,6 +16,7 @@ pub struct AppConfig {
     pub font_scale: f32,
     pub glass: bool,
     pub glass_opacity: f32,
+    pub folding: bool,
 }
 
 impl Default for AppConfig {
@@ -25,6 +26,7 @@ impl Default for AppConfig {
             font_scale: 1.0,
             glass: true,
             glass_opacity: DEFAULT_GLASS_OPACITY,
+            folding: true,
         }
     }
 }
@@ -63,7 +65,7 @@ pub fn default_store_path() -> Option<PathBuf> {
     xdg_data_dir().map(|base| base.join("tabula").join("notes.db"))
 }
 
-/// Reads the full app config at `path` (theme + font_scale + glass).
+/// Reads the full app config at `path` (theme + font_scale + glass + folding).
 pub fn load_config(path: &Path) -> AppConfig {
     let mut cfg = AppConfig::default();
     let Ok(file) = std::fs::read_to_string(path) else {
@@ -103,6 +105,11 @@ pub fn load_config(path: &Path) -> AppConfig {
                     cfg.glass = glass;
                 }
             }
+            "folding" => {
+                if let Ok(folding) = value.parse::<bool>() {
+                    cfg.folding = folding;
+                }
+            }
             _ => {}
         }
     }
@@ -119,11 +126,12 @@ pub fn save_config(path: &Path, cfg: AppConfig) -> std::io::Result<()> {
         .glass_opacity
         .clamp(MIN_GLASS_OPACITY, MAX_GLASS_OPACITY);
     let body = format!(
-        "theme = {}\nfont_scale = {:.2}\nglass = {}\nglass_opacity = {:.2}\n",
+        "theme = {}\nfont_scale = {:.2}\nglass = {}\nglass_opacity = {:.2}\nfolding = {}\n",
         cfg.theme.name(),
         scale,
         cfg.glass,
-        opacity
+        opacity,
+        cfg.folding
     );
     tabula_core::file_mode::save_bytes(path, body.as_bytes())
 }
@@ -145,11 +153,35 @@ mod tests {
                     font_scale: 1.0,
                     glass: true,
                     glass_opacity: DEFAULT_GLASS_OPACITY,
+                    folding: true,
                 },
             )
             .expect("config writes");
             assert_eq!(load_config(&path).theme, *id);
         }
+    }
+
+    #[test]
+    fn folding_choice_round_trips_and_defaults_on() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("config");
+        std::fs::write(&path, "theme = nord\n").unwrap();
+        assert!(
+            load_config(&path).folding,
+            "a config from before folding keeps it on"
+        );
+
+        let cfg = AppConfig {
+            folding: false,
+            ..AppConfig::default()
+        };
+        save_config(&path, cfg).expect("config writes");
+        assert!(
+            std::fs::read_to_string(&path)
+                .unwrap()
+                .contains("\nfolding = false\n")
+        );
+        assert!(!load_config(&path).folding);
     }
 
     #[test]
@@ -163,6 +195,7 @@ mod tests {
                 font_scale: 1.0,
                 glass: true,
                 glass_opacity: DEFAULT_GLASS_OPACITY,
+                folding: true,
             },
         )
         .expect("config writes");

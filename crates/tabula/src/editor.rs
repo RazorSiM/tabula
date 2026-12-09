@@ -39,6 +39,7 @@ pub const KEYMAP: &[(&str, &str)] = &[
     ("Ctrl+F", "find in the current note (F3 / Shift+F3)"),
     ("Ctrl+L", "lock the sealed store"),
     ("Ctrl+Shift+O / Ctrl+B", "toggle the Outline pane"),
+    ("Ctrl+.", "fold or unfold the section under a heading"),
     ("Ctrl+Shift+I", "insert an image from disk"),
     ("Ctrl+T", "pick theme or toggle glass (G)"),
     ("Ctrl+[ / Ctrl+]", "more / less glass translucency"),
@@ -68,6 +69,7 @@ pub(crate) const TABLE_FOLD_WIDTH: f32 = 640.0;
 pub(crate) const NEW_COMMAND: &str = "new note";
 pub(crate) const IMAGE_COMMAND: &str = "insert image";
 pub(crate) const GLASS_COMMAND: &str = "toggle glass";
+pub(crate) const FOLDING_COMMAND: &str = "toggle folding";
 pub(crate) const BACKUP_COMMAND: &str = "backup";
 pub(crate) const IMPORT_COMMAND: &str = "import markdown";
 pub(crate) const EXPORT_ALL_COMMAND: &str = "export all";
@@ -151,6 +153,7 @@ pub enum PaletteCommand {
     NewNote,
     InsertImage,
     ToggleGlass,
+    ToggleFolding,
     Backup,
     ImportMarkdown,
     ExportAll,
@@ -266,6 +269,7 @@ actions!(
         TogglePalette,
         ToggleAllNotes,
         ToggleOutline,
+        ToggleFold,
         ToggleExport,
         ZoomIn,
         ZoomOut,
@@ -298,6 +302,8 @@ pub struct Editor {
     pub theme: ThemeId,
     pub glass: bool,
     pub glass_opacity: f32,
+    /// Whether headings fold (GLOSSARY: Fold); off, `Ctrl+.` does nothing and no fold is kept.
+    pub folding: bool,
     pub noctalia: Option<crate::noctalia::NoctaliaPalette>,
     pub font_scale: f32,
     pub config_path: Option<PathBuf>,
@@ -345,6 +351,7 @@ impl Editor {
             theme: cfg.theme,
             glass: cfg.glass,
             glass_opacity: cfg.glass_opacity,
+            folding: cfg.folding,
             noctalia,
             font_scale: cfg.font_scale,
             config_path,
@@ -1443,6 +1450,15 @@ impl Editor {
         cx.notify();
     }
 
+    fn toggle_fold(&mut self, _: &ToggleFold, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.folding || self.is_modal_active() {
+            return;
+        }
+        if self.model.toggle_fold() {
+            self.after_selection_change(window, cx);
+        }
+    }
+
     fn toggle_export(&mut self, _: &ToggleExport, _window: &mut Window, cx: &mut Context<Self>) {
         if self.lock.is_some() {
             return;
@@ -1475,6 +1491,7 @@ impl Editor {
                     font_scale: self.font_scale,
                     glass: self.glass,
                     glass_opacity: self.glass_opacity,
+                    folding: self.folding,
                 },
             )
         {
@@ -1744,6 +1761,17 @@ impl Editor {
         cx.notify();
     }
 
+    /// Turns folding on or off, remembered in the config. Off opens every fold — none is left
+    /// hiding a section the chord can no longer open.
+    pub(crate) fn toggle_folding(&mut self, cx: &mut Context<Self>) {
+        self.folding = !self.folding;
+        if !self.folding {
+            self.model.unfold_all();
+        }
+        self.save_current_config();
+        cx.notify();
+    }
+
     pub(crate) fn adjust_glass_opacity(
         &mut self,
         delta: f32,
@@ -1929,6 +1957,9 @@ impl Editor {
         if fuzzy_matches_command(q, GLASS_COMMAND) {
             p.commands.push(PaletteCommand::ToggleGlass);
         }
+        if fuzzy_matches_command(q, FOLDING_COMMAND) {
+            p.commands.push(PaletteCommand::ToggleFolding);
+        }
         if has_file_store && fuzzy_matches_command(q, BACKUP_COMMAND) {
             p.commands.push(PaletteCommand::Backup);
         }
@@ -2020,6 +2051,10 @@ impl Editor {
                 PaletteCommand::ToggleGlass => {
                     self.overlay = Overlay::None;
                     self.toggle_glass_surface(window, cx);
+                }
+                PaletteCommand::ToggleFolding => {
+                    self.overlay = Overlay::None;
+                    self.toggle_folding(cx);
                 }
                 PaletteCommand::Backup => {
                     self.flush();
@@ -2592,6 +2627,19 @@ impl Editor {
                 return;
             }
             for block in &layout.blocks {
+                if let Some(marker) = block.fold_marker {
+                    // The same tolerance as a checkbox: the glyph alone is a small target.
+                    let hit = gpui::Bounds::new(
+                        marker.origin - point(px(3.), px(3.)),
+                        marker.size + gpui::size(px(6.), px(6.)),
+                    );
+                    if hit.contains(&local) {
+                        if self.model.toggle_fold_at(block.span.content.start) {
+                            self.after_selection_change(window, cx);
+                        }
+                        return;
+                    }
+                }
                 for cb in &block.checkboxes {
                     // Slight hit tolerance around the 9×9 checkbox.
                     let hit = gpui::Bounds::new(
@@ -2801,6 +2849,8 @@ impl Editor {
             KeyBinding::new("cmd-shift-o", ToggleOutline, context),
             KeyBinding::new("ctrl-b", ToggleOutline, context),
             KeyBinding::new("cmd-b", ToggleOutline, context),
+            KeyBinding::new("ctrl-.", ToggleFold, context),
+            KeyBinding::new("cmd-.", ToggleFold, context),
             KeyBinding::new("ctrl-e", ToggleExport, context),
             KeyBinding::new("cmd-e", ToggleExport, context),
             KeyBinding::new("ctrl-=", ZoomIn, context),
@@ -3057,6 +3107,7 @@ impl gpui::Render for Editor {
             .on_action(cx.listener(Self::toggle_palette))
             .on_action(cx.listener(Self::toggle_all_notes))
             .on_action(cx.listener(Self::toggle_outline))
+            .on_action(cx.listener(Self::toggle_fold))
             .on_action(cx.listener(Self::toggle_export))
             .on_action(cx.listener(Self::zoom_in))
             .on_action(cx.listener(Self::zoom_out))
@@ -3192,6 +3243,7 @@ impl gpui::Render for Editor {
                     scale,
                     glass,
                     opacity,
+                    self.folding,
                     roles,
                     cx,
                 ));
@@ -3970,6 +4022,140 @@ mod tests {
 
         cx.simulate_keystrokes("escape");
         editor.read_with(cx, |e, _| assert!(!e.outline_open));
+    }
+
+    const FOLD_SOURCE: &str = "# Visit\n\nIntake notes.\n\n## History\n\nLow back pain, two weeks.\n\n## Exam\n\nFlexion limited.";
+
+    /// The source text of every block the last paint laid out, in note order.
+    fn laid_out_text(e: &Editor) -> Vec<String> {
+        let layout = e.last_layout.as_ref().unwrap();
+        layout
+            .blocks
+            .iter()
+            .map(|b| e.model.source[b.span.content.clone()].to_owned())
+            .collect()
+    }
+
+    /// The source of every laid-out block that carries a fold marker, in note order.
+    fn marked_headings(e: &Editor) -> Vec<String> {
+        let layout = e.last_layout.as_ref().unwrap();
+        layout
+            .blocks
+            .iter()
+            .filter(|b| b.fold_marker.is_some())
+            .map(|b| e.model.source[b.span.content.clone()].to_owned())
+            .collect()
+    }
+
+    #[gpui::test]
+    fn every_heading_with_a_section_carries_a_marker_that_folds_it(cx: &mut TestAppContext) {
+        cx.update(Editor::bind_keys);
+        let (editor, cx) = cx.add_window_view(|window, cx| {
+            let mut editor = Editor::new(FOLD_SOURCE, None, cx);
+            editor
+                .model
+                .set_caret(FOLD_SOURCE.find("Low back").unwrap());
+            window.focus(&editor.focus_handle, cx);
+            editor
+        });
+        cx.simulate_resize(size(px(960.), px(640.)));
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let history = FOLD_SOURCE.find("## History").unwrap();
+
+        // Unfolded, every heading with a section already carries its ▾, and nothing else does.
+        editor.read_with(cx, |e, _| {
+            assert_eq!(marked_headings(e), vec!["# Visit", "## History", "## Exam"]);
+            let layout = e.last_layout.as_ref().unwrap();
+            let marker = layout.blocks[2].fold_marker.unwrap();
+            assert!(
+                marker.origin.x < layout.column_x,
+                "the marker sits in the gutter"
+            );
+            assert_eq!(
+                layout.blocks[2].gutter_labels.len(),
+                1,
+                "no count while open"
+            );
+        });
+
+        cx.simulate_keystrokes("ctrl-.");
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let marker = editor.read_with(cx, |e, _| {
+            assert_eq!(
+                e.model.caret,
+                history + "## History".len(),
+                "up on the heading"
+            );
+            assert_eq!(e.model.source, FOLD_SOURCE, "folding writes nothing");
+            assert_eq!(
+                laid_out_text(e),
+                vec![
+                    "# Visit",
+                    "Intake notes.",
+                    "## History",
+                    "## Exam",
+                    "Flexion limited."
+                ]
+            );
+            assert_eq!(marked_headings(e), vec!["# Visit", "## History", "## Exam"]);
+            let heading = &e.last_layout.as_ref().unwrap().blocks[2];
+            assert_eq!(heading.gutter_labels.len(), 2, "the ▸ and the block count");
+            heading.fold_marker.unwrap().center()
+        });
+
+        // A click on the marker opens the fold, and the marker stays for the next one.
+        cx.simulate_click(marker, Modifiers::default());
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        editor.read_with(cx, |e, _| {
+            assert!(!e.model.is_folded(history));
+            assert_eq!(laid_out_text(e).len(), 6, "the section is back");
+            assert_eq!(marked_headings(e), vec!["# Visit", "## History", "## Exam"]);
+        });
+        cx.simulate_click(marker, Modifiers::default());
+        editor.read_with(cx, |e, _| assert!(e.model.is_folded(history)));
+    }
+
+    #[gpui::test]
+    fn folding_turned_off_from_the_palette_opens_every_fold(cx: &mut TestAppContext) {
+        cx.update(Editor::bind_keys);
+        let (editor, cx) = cx.add_window_view(|window, cx| {
+            let mut editor = Editor::new(FOLD_SOURCE, None, cx);
+            editor.model.set_caret(FOLD_SOURCE.find("## Exam").unwrap());
+            window.focus(&editor.focus_handle, cx);
+            editor
+        });
+        cx.simulate_resize(size(px(960.), px(640.)));
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+
+        cx.simulate_keystrokes("ctrl-.");
+        let exam = FOLD_SOURCE.find("## Exam").unwrap();
+        editor.read_with(cx, |e, _| assert!(e.folding && e.model.is_folded(exam)));
+
+        cx.simulate_keystrokes("ctrl-p");
+        cx.simulate_input("folding");
+        editor.read_with(cx, |e, _| {
+            let Overlay::Palette(p) = &e.overlay else {
+                panic!("palette expected");
+            };
+            assert!(p.has_command(PaletteCommand::ToggleFolding));
+        });
+        cx.simulate_keystrokes("enter");
+        editor.read_with(cx, |e, _| {
+            assert_eq!(e.overlay, Overlay::None);
+            assert!(!e.folding);
+            assert!(!e.model.is_folded(exam), "off leaves no fold behind");
+        });
+
+        // Off, no heading carries a marker and the chord folds nothing.
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        editor.read_with(cx, |e, _| assert!(marked_headings(e).is_empty()));
+        cx.simulate_keystrokes("ctrl-.");
+        editor.read_with(cx, |e, _| assert!(!e.model.is_folded(exam)));
+
+        cx.simulate_keystrokes("ctrl-p");
+        cx.simulate_input("folding");
+        cx.simulate_keystrokes("enter ctrl-.");
+        editor.read_with(cx, |e, _| assert!(e.folding && e.model.is_folded(exam)));
     }
 
     #[gpui::test]

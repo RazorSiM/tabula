@@ -4,8 +4,8 @@ use gpui::{Context, CursorStyle, MouseButton, SharedString, div, prelude::*, px,
 
 use crate::editor::{
     AllNotesState, BACKUP_COMMAND, DELETE_COMMAND, EXPORT_ALL_COMMAND, Editor, ExportKind,
-    FindState, GLASS_COMMAND, IMAGE_COMMAND, IMPORT_COMMAND, KEYMAP, LOCK_COMMAND, LockPrompt,
-    LockRefusal, NEW_COMMAND, Overlay, PaletteCommand, PaletteState, REKEY_COMMAND,
+    FOLDING_COMMAND, FindState, GLASS_COMMAND, IMAGE_COMMAND, IMPORT_COMMAND, KEYMAP, LOCK_COMMAND,
+    LockPrompt, LockRefusal, NEW_COMMAND, Overlay, PaletteCommand, PaletteState, REKEY_COMMAND,
     TABLE_FOLD_WIDTH, now_secs,
 };
 use crate::model::EditorModel;
@@ -729,12 +729,14 @@ pub(crate) fn theme_picker_overlay(
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn palette_overlay(
     p: &PaletteState,
     caret_visible: bool,
     scale: f32,
     glass: bool,
     opacity: f32,
+    folding: bool,
     roles: Roles,
     cx: &mut Context<Editor>,
 ) -> impl gpui::IntoElement {
@@ -800,6 +802,10 @@ pub(crate) fn palette_overlay(
                 ));
                 row_idx += 1;
                 continue;
+            }
+            PaletteCommand::ToggleFolding => {
+                let hint = if folding { "on · ctrl+." } else { "off" };
+                ("›", FOLDING_COMMAND, hint, roles.faint)
             }
             PaletteCommand::Backup => ("›", BACKUP_COMMAND, "run", roles.faint),
             PaletteCommand::ImportMarkdown => ("›", IMPORT_COMMAND, "files", roles.faint),

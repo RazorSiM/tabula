@@ -20,8 +20,8 @@ use gpui::{
 
 use crate::editor::{Editor, Overlay};
 use crate::model::{
-    BlockKind, BlockSpan, EditorModel, is_task_prefix, ordered_prefix_len, parse_quote_prefix,
-    parse_standalone_image,
+    BlockKind, BlockSpan, EditorModel, is_foldable, is_task_prefix, ordered_prefix_len,
+    parse_quote_prefix, parse_standalone_image, section_of,
 };
 use crate::syntax::{Role, highlight_block};
 use crate::theme::{Roles, leaf};
@@ -86,6 +86,9 @@ pub struct LaidOutBlock {
     pub frame_cards: Vec<Bounds<Pixels>>,
     /// Decoded images painted in content coordinates.
     pub images: Vec<LaidOutImage>,
+    /// The `▾` / `▸` beside a heading with a section to fold (GLOSSARY: Fold): a click there
+    /// folds it or opens it.
+    pub fold_marker: Option<Bounds<Pixels>>,
 }
 
 #[derive(Debug)]
@@ -222,6 +225,7 @@ impl Element for NoteElement {
             &roles,
             bounds.size,
             editor.font_scale,
+            editor.folding,
             window,
         ));
 
@@ -555,6 +559,7 @@ fn build_layout(
     roles: &Roles,
     viewport: Size<Pixels>,
     scale: f32,
+    folding: bool,
     window: &mut Window,
 ) -> NoteLayout {
     let target_col = (leaf::COLUMN_WIDTH * scale).round();
@@ -566,6 +571,7 @@ fn build_layout(
     let column_x = snap_px(((viewport.width - column_w) / 2.).as_f32().max(0.0));
     let spans = model.spans();
     let active = model.active_block_in(&spans);
+    let hidden = model.hidden_in(&spans);
 
     let eyebrow_text = "TABULA · FOCUS";
     let eyebrow_size = scaled_px(leaf::EYEBROW_SIZE, scale);
@@ -644,11 +650,16 @@ fn build_layout(
             gutter_labels: Vec::new(),
             frame_cards: Vec::new(),
             images: Vec::new(),
+            fold_marker: None,
         });
         y += card.size.height;
     }
 
     for (i, span) in spans.iter().enumerate() {
+        if hidden[i] {
+            // Folded away: no row, no gap, nothing to hit.
+            continue;
+        }
         let content = &model.source[span.content.clone()];
         let is_active = i == active;
         let gap = match blocks.last() {
@@ -674,6 +685,7 @@ fn build_layout(
             gutter_labels: Vec::new(),
             frame_cards: Vec::new(),
             images: Vec::new(),
+            fold_marker: None,
         };
 
         if is_active {
@@ -701,6 +713,12 @@ fn build_layout(
                 }
             };
             y += h;
+        }
+
+        if folding && is_foldable(&spans, i) {
+            let section = section_of(&spans, i);
+            let folded = hidden[section.start];
+            mark_fold(&ctx, &spans[section], folded, &mut block, window);
         }
 
         blocks.push(block);
@@ -864,6 +882,65 @@ fn layout_heading(
     block.lines.push(line);
     block.bounds = Bounds::new(point(ctx.column_x, y), size(ctx.column_w, height));
     height
+}
+
+/// Marks a heading with a section to fold (`section`, the spans under it): in the gutter beside
+/// its first row, a faint `▾` while the section shows or a `▸` once it is folded away — the
+/// click that folds or opens it. Folded, how many blocks the fold holds sits faint at the
+/// column's right edge, like a fence's language badge.
+fn mark_fold(
+    ctx: &LayoutCtx<'_>,
+    section: &[BlockSpan],
+    folded: bool,
+    block: &mut LaidOutBlock,
+    window: &mut Window,
+) {
+    let Some(row_y) = block.lines.first().map(|l| l.y) else {
+        return;
+    };
+    let line_height = block.line_height;
+    let mut shape = |text: String, font_size: f32, role: u32| {
+        let len = text.len();
+        shape_segments(
+            window,
+            text.into(),
+            gpui::font("JetBrains Mono"),
+            scaled_px(font_size, ctx.scale),
+            &[Segment {
+                len,
+                color: rgb(role).into(),
+                underline: false,
+            }],
+            None,
+        )
+        .into_iter()
+        .next()
+    };
+    let (glyph, role) = if folded {
+        ("▸", ctx.roles.muted)
+    } else {
+        ("▾", ctx.roles.faint)
+    };
+    if let Some(marker) = shape(glyph.to_owned(), leaf::RAW_SIZE, role) {
+        let width = marker.size(line_height).width;
+        let origin = point(ctx.column_x - width - px(10.), row_y);
+        block.fold_marker = Some(Bounds::new(origin, size(width, line_height)));
+        block.gutter_labels.push((marker, origin, line_height));
+    }
+    if !folded {
+        return;
+    }
+    let count = section.iter().filter(|s| !s.content.is_empty()).count();
+    let badge = if count == 1 {
+        "1 block".to_owned()
+    } else {
+        format!("{count} blocks")
+    };
+    if let Some(badge) = shape(badge, leaf::STATUS_SIZE, ctx.roles.faint) {
+        let width = badge.size(line_height).width;
+        let origin = point(ctx.column_x + ctx.column_w - width - px(10.), row_y);
+        block.gutter_labels.push((badge, origin, line_height));
+    }
 }
 
 fn layout_list(

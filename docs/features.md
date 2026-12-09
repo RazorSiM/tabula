@@ -25,10 +25,18 @@ Every block renders formatted when inactive and reveals its raw Markdown source 
   3. File picker (`Ctrl+Shift+I` or Palette `› insert image`)
 - **Storage**: Store mode saves content-hashed assets inside the sealed SQLite database (`tabula-asset://<hash>.<ext>`); File mode writes to `<note_dir>/assets/<hash>.<ext>`. Both render inline and embed into PDF exports.
 
+## Folds
+
+- **Markers**: every heading with a section carries a faint `▾` in the gutter
+- **Fold a section** (`Ctrl+.` or a click on `▾`): hides everything under the heading, up to the next heading of the same or a higher level; the marker turns `▸` and a faint block count appears at the column's edge. `Ctrl+.` on the heading or a click on `▸` opens it
+- **Navigation**: arrow, word, block and document motions step over a folded section; a jump into one (Find, the Outline, undo) shows it while the caret is there
+- **View state only**: the source, Markdown and PDF exports, and the undo history are untouched; folds last for the session and follow their heading through edits
+- **On by default**: Palette `› toggle folding` turns it off (persisted as `folding` to `$XDG_CONFIG_HOME/tabula/config`): the markers go and every fold opens
+
 ## Overlays & Chrome
 
 - **New Note** (`Ctrl+N`, Palette `› new note`, or All Notes `+ new`)
-- **Palette** (`Ctrl+P`): fuzzy search over notes, `› new note`, `› insert image`, `› toggle glass`, `› backup`, `› import markdown`, `› export all`, `› change passphrase`, `› lock`, and `! delete` (confirmed in place)
+- **Palette** (`Ctrl+P`): fuzzy search over notes, `› new note`, `› insert image`, `› toggle glass`, `› toggle folding`, `› backup`, `› import markdown`, `› export all`, `› change passphrase`, `› lock`, and `! delete` (confirmed in place)
 - **All Notes** (`Ctrl+O`): scrollable full-window table sorted by recency with live filter, tags, and dates
 - **Find in Note** (`Ctrl+F`): floating top-right match bar with live highlights and `Enter` / `Shift+Enter` (`F3` / `Shift+F3`) navigation
 - **Outline** (`Ctrl+Shift+O` or `Ctrl+B`): scrollable collapsible heading tree tracking the active section
@@ -46,6 +54,7 @@ Every block renders formatted when inactive and reveals its raw Markdown source 
 | `Ctrl+F` | Find in current note (`F3` / `Shift+F3`) |
 | `Ctrl+L` | Lock the sealed store |
 | `Ctrl+Shift+O` / `Ctrl+B` | Toggle Outline pane |
+| `Ctrl+.` | Fold or unfold the section under a heading |
 | `Ctrl+Shift+I` | Insert image from disk |
 | `Ctrl+T` | Pick theme or toggle glass (`G`) |
 | `Ctrl+[` / `Ctrl+]` | Increase / decrease glass translucency |
