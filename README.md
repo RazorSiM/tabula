@@ -64,6 +64,15 @@ RUST_FONTCONFIG_DLOPEN=1 cargo build --release --locked -p tabula
 RUST_FONTCONFIG_DLOPEN=1 cargo test --workspace --locked
 ```
 
+CI checks formatting and lints all Rust workspace targets. Run the same checks locally with
+
+```sh
+cargo fmt --all -- --check
+RUST_FONTCONFIG_DLOPEN=1 cargo clippy --workspace --all-targets --locked -- -D warnings
+```
+
+Use `cargo fmt --all` to apply formatting.
+
 ## Key shortcuts
 
 | Chord | Action |

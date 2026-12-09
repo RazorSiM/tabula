@@ -16,6 +16,10 @@ jobs:
   test:
     name: Test (x86_64-linux)
     runs-on: ubuntu-latest
+    env:
+      RUST_FONTCONFIG_DLOPEN: "1"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      RUSTFLAGS: "-D warnings"
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -27,17 +31,21 @@ jobs:
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
 
       - name: Cache Cargo artifacts
         uses: Swatinem/rust-cache@v2
         with:
           key: test
 
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+      - name: Lint workspace targets
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
       - name: Run workspace tests
-        env:
-          RUST_FONTCONFIG_DLOPEN: "1"
-          CARGO_PROFILE_DEV_DEBUG: "0"
-          RUSTFLAGS: "-D warnings"
         run: cargo test --workspace --locked
 
   build:

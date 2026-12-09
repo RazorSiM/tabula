@@ -108,6 +108,10 @@
           default = pkgs.mkShell {
             # GPUI links against libxkbcommon/wayland; fontconfig is dlopened by zed-font-kit.
             packages = with pkgs; [
+              cargo
+              rustc
+              rustfmt
+              clippy
               libxkbcommon
               wayland
               fontconfig
