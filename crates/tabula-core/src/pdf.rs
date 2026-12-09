@@ -91,7 +91,7 @@ pub fn compile_with_assets(
     let mut url_to_vpath = HashMap::new();
     let mut files = HashMap::new();
     let mut sorted_assets: Vec<(&String, &Vec<u8>)> = assets.iter().collect();
-    sorted_assets.sort_by(|(a, _), (b, _)| a.cmp(b));
+    sorted_assets.sort_by_key(|(a, _)| *a);
     for (idx, (url, bytes)) in sorted_assets.into_iter().enumerate() {
         let ext = url
             .rsplit('.')

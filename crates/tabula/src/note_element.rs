@@ -230,14 +230,15 @@ impl Element for NoteElement {
         let mut scroll_y = editor.scroll_y;
         let max_scroll = (layout.content_height - bounds.size.height).max(px(0.));
         scroll_y = scroll_y.clamp(px(0.), max_scroll);
-        if focused && editor.reveal_caret {
-            if let Some((caret_y, caret_h)) = caret_row(&layout, &editor.model) {
-                let margin = px(8.);
-                if caret_y - scroll_y < margin {
-                    scroll_y = (caret_y - margin).max(px(0.));
-                } else if caret_y + caret_h - scroll_y > bounds.size.height - margin {
-                    scroll_y = (caret_y + caret_h + margin - bounds.size.height).min(max_scroll);
-                }
+        if focused
+            && editor.reveal_caret
+            && let Some((caret_y, caret_h)) = caret_row(&layout, &editor.model)
+        {
+            let margin = px(8.);
+            if caret_y - scroll_y < margin {
+                scroll_y = (caret_y - margin).max(px(0.));
+            } else if caret_y + caret_h - scroll_y > bounds.size.height - margin {
+                scroll_y = (caret_y + caret_h + margin - bounds.size.height).min(max_scroll);
             }
         }
         let caret_quads = caret_quads(
@@ -1228,10 +1229,8 @@ fn layout_fence(
     let highlighted = highlight_block(lang, &code_slices);
     let mut lines = Vec::new();
     let mut rows_total = 0usize;
-    for ((&i, &raw_line), spans_for_line) in code_indices
-        .iter()
-        .zip(code_slices.iter())
-        .zip(highlighted.into_iter())
+    for ((&i, &raw_line), spans_for_line) in
+        code_indices.iter().zip(code_slices.iter()).zip(highlighted)
     {
         if raw_line.is_empty() {
             rows_total += 1;
@@ -1930,8 +1929,6 @@ fn parse_inline_runs(
         for (rel, ch) in slice.char_indices() {
             let mapped = if span_len == slice_len {
                 rs + rel
-            } else if slice_len == 0 {
-                rs
             } else {
                 let approx = rs + (rel * span_len) / slice_len;
                 clamp_char_boundary(raw_line, approx).clamp(rs, re)

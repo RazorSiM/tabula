@@ -1467,8 +1467,8 @@ impl Editor {
     }
 
     fn save_current_config(&self) {
-        if let Some(path) = &self.config_path {
-            if let Err(err) = config::save_config(
+        if let Some(path) = &self.config_path
+            && let Err(err) = config::save_config(
                 path,
                 config::AppConfig {
                     theme: self.theme,
@@ -1476,9 +1476,9 @@ impl Editor {
                     glass: self.glass,
                     glass_opacity: self.glass_opacity,
                 },
-            ) {
-                eprintln!("config save failed: {err}");
-            }
+            )
+        {
+            eprintln!("config save failed: {err}");
         }
     }
 
@@ -1585,12 +1585,11 @@ impl Editor {
             self.image_cache.retain(|k, _| urls.contains(k));
         }
         for url in urls {
-            if let Some(existing) = self.image_cache.get(&url) {
-                if !matches!(existing, CachedImage::Error(m) if m == "image locked · unlock store")
-                    || self.store.is_none()
-                {
-                    continue;
-                }
+            if let Some(existing) = self.image_cache.get(&url)
+                && (!matches!(existing, CachedImage::Error(m) if m == "image locked · unlock store")
+                    || self.store.is_none())
+            {
+                continue;
             }
             let cached = self.load_and_decode_image(&url, cx);
             self.image_cache.insert(url, cached);
@@ -2586,11 +2585,11 @@ impl Editor {
                 event.position.x - bounds.origin.x,
                 event.position.y - bounds.origin.y + self.scroll_y,
             );
-            if event.modifiers.control || event.modifiers.platform {
-                if let Some(url) = link_at_point(layout, local) {
-                    cx.open_url(&url);
-                    return;
-                }
+            if (event.modifiers.control || event.modifiers.platform)
+                && let Some(url) = link_at_point(layout, local)
+            {
+                cx.open_url(&url);
+                return;
             }
             for block in &layout.blocks {
                 for cb in &block.checkboxes {
@@ -2639,11 +2638,11 @@ impl Editor {
             self.is_selecting = false;
             return;
         }
-        if self.is_selecting {
-            if let Some(index) = self.index_for_point(event.position) {
-                self.model.extend_selection(index);
-                self.after_selection_change(window, cx);
-            }
+        if self.is_selecting
+            && let Some(index) = self.index_for_point(event.position)
+        {
+            self.model.extend_selection(index);
+            self.after_selection_change(window, cx);
         }
     }
 
@@ -2825,7 +2824,7 @@ fn fuzzy_matches_command(query: &str, name: &str) -> bool {
     let mut rest = name.chars();
     'query: for q in query.chars() {
         for c in rest.by_ref() {
-            if c.to_ascii_lowercase() == q.to_ascii_lowercase() {
+            if c.eq_ignore_ascii_case(&q) {
                 continue 'query;
             }
         }

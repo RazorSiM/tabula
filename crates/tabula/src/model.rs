@@ -2098,7 +2098,7 @@ mod tests {
     #[test]
     fn inverted_ime_range_does_not_panic() {
         let mut model = EditorModel::new("hello");
-        model.ime_replace_and_mark(Some(4..1), "X");
+        model.ime_replace_and_mark(Some(Range { start: 4, end: 1 }), "X");
         assert_eq!(model.source, "hellXo");
     }
 

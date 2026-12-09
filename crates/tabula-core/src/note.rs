@@ -76,10 +76,10 @@ fn frontmatter_raw(source: &str) -> Option<String> {
 /// line of its own yet (spec: "a note's display title derives from its first line").
 pub fn derive_title(source: &str) -> String {
     let split = split_source(source);
-    if let Some(raw) = split.frontmatter {
-        if let Some(title) = indexed_keys(raw).0 {
-            return title;
-        }
+    if let Some(raw) = split.frontmatter
+        && let Some(title) = indexed_keys(raw).0
+    {
+        return title;
     }
     for line in split.body.lines() {
         let line = line.trim();

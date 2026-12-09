@@ -93,9 +93,7 @@ pub fn heading(content: &str) -> Option<Heading> {
     // up to 3 spaces.
     let lines: Vec<&str> = content.lines().collect();
     if lines.len() >= 2 && is_setext_paragraph_start(first) && opens_fence(first).is_none() {
-        let Some(&last) = lines.last() else {
-            return None;
-        };
+        let &last = lines.last()?;
         let last_indent = last.len() - last.trim_start_matches(' ').len();
         if last_indent <= 3 {
             let underline = last[last_indent..].trim_end();
