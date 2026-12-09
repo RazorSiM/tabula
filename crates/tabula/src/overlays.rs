@@ -224,11 +224,7 @@ pub(crate) fn status_line(
     roles: Roles,
     cx: &mut Context<Editor>,
 ) -> impl gpui::IntoElement {
-    let mut left = div()
-        .flex()
-        .min_w_0()
-        .items_center()
-        .gap(px(9.));
+    let mut left = div().flex().min_w_0().items_center().gap(px(9.));
     if is_file {
         left = left.child(
             div()
@@ -242,16 +238,14 @@ pub(crate) fn status_line(
                 .child("file"),
         );
     }
-    left = left
-        .child(div().min_w_0().truncate().child(title))
-        .child(
-            // The save dot: the only amber in the app when dirty.
-            div()
-                .flex_shrink_0()
-                .size(px(leaf::SAVE_DOT))
-                .rounded_full()
-                .bg(rgb(if dirty { roles.pending } else { roles.known })),
-        );
+    left = left.child(div().min_w_0().truncate().child(title)).child(
+        // The save dot: the only amber in the app when dirty.
+        div()
+            .flex_shrink_0()
+            .size(px(leaf::SAVE_DOT))
+            .rounded_full()
+            .bg(rgb(if dirty { roles.pending } else { roles.known })),
+    );
     if let Some((label, path)) = status_echo {
         left = left.child(
             div()
@@ -261,7 +255,13 @@ pub(crate) fn status_line(
                 .gap(px(5.))
                 .child(div().text_color(rgb(roles.accent)).child(label))
                 .child(div().text_color(rgb(roles.faint)).child("·"))
-                .child(div().min_w_0().truncate().text_color(rgb(roles.faint)).child(path)),
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .text_color(rgb(roles.faint))
+                        .child(path),
+                ),
         );
     }
 
@@ -316,7 +316,11 @@ pub(crate) fn status_line(
         )
 }
 
-fn overlay_backdrop(glass: bool, roles: Roles, cx: &mut Context<Editor>) -> gpui::Stateful<gpui::Div> {
+fn overlay_backdrop(
+    glass: bool,
+    roles: Roles,
+    cx: &mut Context<Editor>,
+) -> gpui::Stateful<gpui::Div> {
     let (scrim_hex, scrim_alpha) = roles.scrim(glass);
     div()
         .id("overlay-backdrop")
@@ -429,7 +433,13 @@ pub(crate) fn keymap_overlay(
             .border_color(hex_alpha(edge_hex, edge_alpha))
             .shadow(modal_shadow(glass))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(overlay_head("ctrl+/ · keymap", "esc closes", scale, glass, roles))
+            .child(overlay_head(
+                "ctrl+/ · keymap",
+                "esc closes",
+                scale,
+                glass,
+                roles,
+            ))
             .child(rows)
             .child(overlay_foot(
                 "ctrl+/ toggles",
@@ -505,37 +515,29 @@ pub(crate) fn theme_picker_overlay(
             );
         }
 
-        let mut left = div()
-            .flex()
-            .flex_col()
-            .gap(px(2.))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .when(id == ThemeId::Noctalia, |d| {
-                        d.child(
-                            div()
-                                .size(px(6.))
-                                .rounded_full()
-                                .bg(rgb(if noctalia.is_some() {
-                                    roles.known
-                                } else {
-                                    roles.faint
-                                })),
-                        )
-                    })
-                    .child(
+        let mut left = div().flex().flex_col().gap(px(2.)).child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .when(id == ThemeId::Noctalia, |d| {
+                    d.child(
                         div()
-                            .text_color(rgb(if is_selected {
-                                roles.text
+                            .size(px(6.))
+                            .rounded_full()
+                            .bg(rgb(if noctalia.is_some() {
+                                roles.known
                             } else {
-                                roles.muted
-                            }))
-                            .child(id.name()),
-                    ),
-            );
+                                roles.faint
+                            })),
+                    )
+                })
+                .child(
+                    div()
+                        .text_color(rgb(if is_selected { roles.text } else { roles.muted }))
+                        .child(id.name()),
+                ),
+        );
         if id == ThemeId::Noctalia {
             let sub = match noctalia {
                 Some(n) => format!("{} · live", n.scheme_name),
@@ -697,7 +699,11 @@ pub(crate) fn theme_picker_overlay(
                         .child("solid"),
                 ),
         )
-        .child(div().text_color(rgb(roles.faint)).child("G toggle · [ ] opacity"));
+        .child(
+            div()
+                .text_color(rgb(roles.faint))
+                .child("G toggle · [ ] opacity"),
+        );
 
     overlay_backdrop(glass, roles, cx).child(
         div()
@@ -861,11 +867,7 @@ pub(crate) fn palette_overlay(
                 div()
                     .min_w_0()
                     .truncate()
-                    .text_color(rgb(if is_selected {
-                        roles.text
-                    } else {
-                        roles.muted
-                    }))
+                    .text_color(rgb(if is_selected { roles.text } else { roles.muted }))
                     .child(title),
             );
         if is_selected {
@@ -904,10 +906,7 @@ pub(crate) fn palette_overlay(
         );
     }
 
-    let foot_left = p
-        .backup_notice
-        .as_deref()
-        .unwrap_or("↑↓ move · ↵ open");
+    let foot_left = p.backup_notice.as_deref().unwrap_or("↑↓ move · ↵ open");
     let foot_right = format!(
         "{} {}",
         p.hits.len(),
@@ -1206,7 +1205,11 @@ pub(crate) fn all_notes_surface(
                 }),
         );
     } else {
-        for (i, listed) in a.rows[start..end].iter().enumerate().map(|(k, r)| (start + k, r)) {
+        for (i, listed) in a.rows[start..end]
+            .iter()
+            .enumerate()
+            .map(|(k, r)| (start + k, r))
+        {
             let is_selected = i == a.selected;
             let rank = format!("{:02}", i + 1);
             let title = if listed.title.is_empty() {
@@ -1254,23 +1257,18 @@ pub(crate) fn all_notes_surface(
                 );
 
             if narrow {
-                let mut left_col = div()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_w_0()
-                    .child(
-                        div()
-                            .truncate()
-                            .font_family("Source Serif 4")
-                            .text_size(scaled_px(leaf::BODY_SIZE, scale))
-                            .text_color(rgb(if is_selected {
-                                roles.accent
-                            } else {
-                                roles.text
-                            }))
-                            .child(title),
-                    );
+                let mut left_col = div().flex().flex_col().flex_1().min_w_0().child(
+                    div()
+                        .truncate()
+                        .font_family("Source Serif 4")
+                        .text_size(scaled_px(leaf::BODY_SIZE, scale))
+                        .text_color(rgb(if is_selected {
+                            roles.accent
+                        } else {
+                            roles.text
+                        }))
+                        .child(title),
+                );
                 if !tags.is_empty() {
                     left_col = left_col.child(
                         div()
@@ -1375,7 +1373,11 @@ pub(crate) fn all_notes_surface(
                 .border_color(hex_alpha(edge_hex, edge_alpha))
                 .font_family("JetBrains Mono")
                 .text_size(scaled_px(leaf::STATUS_SIZE, scale))
-                .child(div().text_color(rgb(roles.text)).child("ctrl+o · all notes"))
+                .child(
+                    div()
+                        .text_color(rgb(roles.text))
+                        .child("ctrl+o · all notes"),
+                )
                 .child(
                     div()
                         .flex()
@@ -1481,11 +1483,7 @@ pub(crate) fn export_picker_overlay(
                         div()
                             .font_family("Source Serif 4")
                             .text_size(scaled_px(leaf::BODY_SIZE, scale))
-                            .text_color(rgb(if is_selected {
-                                roles.text
-                            } else {
-                                roles.muted
-                            }))
+                            .text_color(rgb(if is_selected { roles.text } else { roles.muted }))
                             .child(name),
                     )
                     .child(

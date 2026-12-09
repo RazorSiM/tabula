@@ -65,7 +65,8 @@ pub fn fingerprint_in_dir(config_dir: &Path) -> u64 {
 
 /// Loads a Noctalia palette from a given XDG config root (pure & testable).
 pub fn load_from_config_dir(config_dir: &Path) -> Option<NoctaliaPalette> {
-    let umbriel_raw = std::fs::read_to_string(config_dir.join("umbriel").join("noctalia.toml")).ok();
+    let umbriel_raw =
+        std::fs::read_to_string(config_dir.join("umbriel").join("noctalia.toml")).ok();
     let ghostty_raw =
         std::fs::read_to_string(config_dir.join("ghostty").join("themes").join("noctalia")).ok();
     let config_raw = std::fs::read_to_string(config_dir.join("noctalia").join("config.toml")).ok();
@@ -127,9 +128,7 @@ pub fn load_from_config_dir(config_dir: &Path) -> Option<NoctaliaPalette> {
             .unwrap_or_else(|| blend_rgb(muted, elevated, 0.35));
         let known = ghostty.palette[2].unwrap_or(accent);
         let pending = ghostty.palette[3].unwrap_or(NOCTALIA_FALLBACK.pending);
-        let syn_key = ghostty.palette[1]
-            .or(umbriel.error)
-            .unwrap_or(accent);
+        let syn_key = ghostty.palette[1].or(umbriel.error).unwrap_or(accent);
         let syn_str = ghostty.palette[2].unwrap_or(known);
         let syn_num = ghostty.palette[3].unwrap_or(pending);
         let syn_fn = ghostty.palette[4]
@@ -318,10 +317,10 @@ fn parse_matugen_json(src: &str) -> Option<Roles> {
     let bg = find_json_hex(src, "mSurface")?;
     let text = find_json_hex(src, "mOnSurface")?;
     let accent = find_json_hex(src, "mPrimary")?;
-    let elevated = find_json_hex(src, "mSurfaceVariant")
-        .unwrap_or_else(|| blend_rgb(bg, text, 0.08));
-    let muted = find_json_hex(src, "mOnSurfaceVariant")
-        .unwrap_or_else(|| blend_rgb(text, bg, 0.25));
+    let elevated =
+        find_json_hex(src, "mSurfaceVariant").unwrap_or_else(|| blend_rgb(bg, text, 0.08));
+    let muted =
+        find_json_hex(src, "mOnSurfaceVariant").unwrap_or_else(|| blend_rgb(text, bg, 0.25));
     let secondary = find_json_hex(src, "mSecondary").unwrap_or(accent);
     let tertiary = find_json_hex(src, "mTertiary").unwrap_or(accent);
     let error = find_json_hex(src, "mError").unwrap_or(NOCTALIA_FALLBACK.syn_key);

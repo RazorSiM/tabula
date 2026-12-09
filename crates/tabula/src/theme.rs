@@ -114,7 +114,10 @@ impl Roles {
     pub fn surface_bg(&self, glass: bool, opacity: f32) -> (u32, f32) {
         let a = opacity.clamp(MIN_GLASS_OPACITY, MAX_GLASS_OPACITY);
         if glass {
-            (blend_rgb(self.surface, self.text, 0.03), (a + 0.06).min(0.96))
+            (
+                blend_rgb(self.surface, self.text, 0.03),
+                (a + 0.06).min(0.96),
+            )
         } else {
             (self.surface, 1.0)
         }

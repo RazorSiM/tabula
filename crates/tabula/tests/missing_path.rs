@@ -5,8 +5,14 @@ use std::process::Command;
 
 /// The binary's answer to `args`, as (exit code, stderr).
 fn run(args: &[&std::path::PathBuf]) -> (Option<i32>, String) {
-    let out = Command::new(env!("CARGO_BIN_EXE_tabula")).args(args).output().expect("the binary runs");
-    (out.status.code(), String::from_utf8_lossy(&out.stderr).into_owned())
+    let out = Command::new(env!("CARGO_BIN_EXE_tabula"))
+        .args(args)
+        .output()
+        .expect("the binary runs");
+    (
+        out.status.code(),
+        String::from_utf8_lossy(&out.stderr).into_owned(),
+    )
 }
 
 /// A missing path exits with a clean error naming the path — no crash, no window, and no
@@ -35,6 +41,9 @@ fn too_many_arguments_is_a_clean_usage_error() {
 
     let (code, stderr) = run(&[&note, &extra]);
     assert_eq!(code, Some(1));
-    assert!(stderr.contains("too many arguments"), "the error says what went wrong: {stderr}");
+    assert!(
+        stderr.contains("too many arguments"),
+        "the error says what went wrong: {stderr}"
+    );
     assert!(!stderr.contains("panicked"), "no crash: {stderr}");
 }

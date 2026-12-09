@@ -14,8 +14,8 @@ use comrak::nodes::{AstNode, NodeValue};
 use comrak::{Arena, Options as ComrakOptions};
 use gpui::{
     App, Bounds, Element, ElementId, Entity, GlobalElementId, Hsla, LayoutId, PaintQuad, Pixels,
-    Point, RenderImage, SharedString, Size, StrikethroughStyle, TextAlign, TextRun,
-    UnderlineStyle, Window, fill, point, px, quad, rgb, size,
+    Point, RenderImage, SharedString, Size, StrikethroughStyle, TextAlign, TextRun, UnderlineStyle,
+    Window, fill, point, px, quad, rgb, size,
 };
 
 use crate::editor::{Editor, Overlay};
@@ -141,7 +141,9 @@ impl LaidOutLine {
             }
             best
         } else {
-            offset.saturating_sub(self.source_start).min(self.text.len())
+            offset
+                .saturating_sub(self.source_start)
+                .min(self.text.len())
         }
     }
 
@@ -238,7 +240,12 @@ impl Element for NoteElement {
                 }
             }
         }
-        let caret_quads = caret_quads(&layout, &editor.model, &roles, focused && editor.caret_visible);
+        let caret_quads = caret_quads(
+            &layout,
+            &editor.model,
+            &roles,
+            focused && editor.caret_visible,
+        );
         let find_quads = match &editor.overlay {
             Overlay::Find(f) => find_quads(&layout, &f.matches, f.current, &roles),
             _ => Vec::new(),
@@ -514,8 +521,7 @@ fn shape_inline_line(
     roles: &Roles,
     window: &mut Window,
 ) -> LaidOutLine {
-    let (display, runs, map, links) =
-        parse_inline_runs(raw_text, source_start, font, color, roles);
+    let (display, runs, map, links) = parse_inline_runs(raw_text, source_start, font, color, roles);
     let (shaped_opt, rows) = if display.is_empty() {
         (None, 1)
     } else {
@@ -767,8 +773,8 @@ fn layout_active_block(
         }
         offset += raw_line.len() + 1;
     }
-    let height =
-        px(leaf::CARD_PAD_Y * 2.) + line_height * lines.iter().map(|l| l.rows).sum::<usize>() as f32;
+    let height = px(leaf::CARD_PAD_Y * 2.)
+        + line_height * lines.iter().map(|l| l.rows).sum::<usize>() as f32;
     let card = Bounds::new(point(ctx.column_x, y), size(ctx.column_w, height));
     block.card = Some(card);
     let mut line_y = card.origin.y + px(leaf::CARD_PAD_Y);
@@ -868,7 +874,11 @@ fn layout_list(
     window: &mut Window,
 ) -> Pixels {
     let default_task = matches!(span.kind, BlockKind::TaskList);
-    let line_height = if default_task { ctx.task_lh } else { ctx.body_lh };
+    let line_height = if default_task {
+        ctx.task_lh
+    } else {
+        ctx.body_lh
+    };
     let text_size = if default_task {
         ctx.task_size
     } else {
@@ -1129,10 +1139,8 @@ fn layout_table(
         }
         let mut max_rows = 1usize;
         for col_idx in 0..num_cols {
-            let (cell_rel_start, cell_text) = cells
-                .get(col_idx)
-                .cloned()
-                .unwrap_or((raw_line.len(), ""));
+            let (cell_rel_start, cell_text) =
+                cells.get(col_idx).cloned().unwrap_or((raw_line.len(), ""));
             let cell_source_start = line_source_start + cell_rel_start;
             let col_x_f = col_idx as f32 * (col_w.as_f32() + gap_w);
             let mut cell_line = shape_inline_line(
@@ -1150,10 +1158,7 @@ fn layout_table(
             );
             if let Some(shaped_line) = &cell_line.shaped {
                 max_rows = max_rows.max(cell_line.rows);
-                let align = alignments
-                    .get(col_idx)
-                    .copied()
-                    .unwrap_or(TableAlign::Left);
+                let align = alignments.get(col_idx).copied().unwrap_or(TableAlign::Left);
                 let text_w = shaped_line.size(line_height).width.as_f32();
                 let extra_x = match align {
                     TableAlign::Left => 0.0,
@@ -1195,7 +1200,9 @@ fn layout_fence(
     let pad_x = leaf::CARD_BORDER + leaf::CARD_PAD_X;
     let text_w = ctx.column_w - px(pad_x * 2.);
     let fence_lines: Vec<&str> = content.split('\n').collect();
-    let opener = fence_lines.first().and_then(|l| tabula_core::fence_opener(l));
+    let opener = fence_lines
+        .first()
+        .and_then(|l| tabula_core::fence_opener(l));
     let lang = opener.map(|(_, _, info)| info).unwrap_or("");
 
     let mut line_offsets = Vec::with_capacity(fence_lines.len());
@@ -1364,7 +1371,13 @@ fn layout_image(
                 }];
                 if let Some(shaped) = window
                     .text_system()
-                    .shape_text(cap.clone(), ctx.raw_size, &cap_runs, Some(ctx.column_w), None)
+                    .shape_text(
+                        cap.clone(),
+                        ctx.raw_size,
+                        &cap_runs,
+                        Some(ctx.column_w),
+                        None,
+                    )
                     .unwrap_or_default()
                     .into_iter()
                     .next()
@@ -1535,12 +1548,7 @@ fn layout_paragraph_or_frontmatter(
                 rgb(ctx.roles.muted).into(),
             )
         } else {
-            (
-                "Source Serif 4",
-                ctx.body_size,
-                ctx.body_lh,
-                ctx.text_color,
-            )
+            ("Source Serif 4", ctx.body_size, ctx.body_lh, ctx.text_color)
         };
     block.line_height = line_height;
     let mut lines = Vec::new();
@@ -1639,7 +1647,10 @@ fn raw_source_segments(
                 } else {
                     0
                 }
-            } else if indent <= 3 && !marked.trim().is_empty() && marked.trim_end().bytes().all(|b| b == b'=' || b == b'-') {
+            } else if indent <= 3
+                && !marked.trim().is_empty()
+                && marked.trim_end().bytes().all(|b| b == b'=' || b == b'-')
+            {
                 raw_line.len()
             } else {
                 0
@@ -1861,8 +1872,7 @@ fn parse_inline_runs(
     let first_child = root.first_child();
     let is_plain_paragraph = first_child
         .map(|n| {
-            matches!(n.data.borrow().value, NodeValue::Paragraph)
-                && n.next_sibling().is_none()
+            matches!(n.data.borrow().value, NodeValue::Paragraph) && n.next_sibling().is_none()
         })
         .unwrap_or(false);
 
@@ -2055,8 +2065,17 @@ fn parse_inline_runs(
                 next.bold = true;
                 for child in node.children() {
                     walk(
-                        child, raw_line, base_source, base_font, base_color, roles, &next,
-                        display, runs, map, links,
+                        child,
+                        raw_line,
+                        base_source,
+                        base_font,
+                        base_color,
+                        roles,
+                        &next,
+                        display,
+                        runs,
+                        map,
+                        links,
                     );
                 }
             }
@@ -2065,8 +2084,17 @@ fn parse_inline_runs(
                 next.italic = true;
                 for child in node.children() {
                     walk(
-                        child, raw_line, base_source, base_font, base_color, roles, &next,
-                        display, runs, map, links,
+                        child,
+                        raw_line,
+                        base_source,
+                        base_font,
+                        base_color,
+                        roles,
+                        &next,
+                        display,
+                        runs,
+                        map,
+                        links,
                     );
                 }
             }
@@ -2075,8 +2103,17 @@ fn parse_inline_runs(
                 next.strike = true;
                 for child in node.children() {
                     walk(
-                        child, raw_line, base_source, base_font, base_color, roles, &next,
-                        display, runs, map, links,
+                        child,
+                        raw_line,
+                        base_source,
+                        base_font,
+                        base_color,
+                        roles,
+                        &next,
+                        display,
+                        runs,
+                        map,
+                        links,
                     );
                 }
             }
@@ -2085,8 +2122,17 @@ fn parse_inline_runs(
                 next.link = Some(l.url.clone());
                 for child in node.children() {
                     walk(
-                        child, raw_line, base_source, base_font, base_color, roles, &next,
-                        display, runs, map, links,
+                        child,
+                        raw_line,
+                        base_source,
+                        base_font,
+                        base_color,
+                        roles,
+                        &next,
+                        display,
+                        runs,
+                        map,
+                        links,
                     );
                 }
             }
@@ -2153,8 +2199,17 @@ fn parse_inline_runs(
             _ => {
                 for child in node.children() {
                     walk(
-                        child, raw_line, base_source, base_font, base_color, roles, style,
-                        display, runs, map, links,
+                        child,
+                        raw_line,
+                        base_source,
+                        base_font,
+                        base_color,
+                        roles,
+                        style,
+                        display,
+                        runs,
+                        map,
+                        links,
                     );
                 }
             }
@@ -2329,7 +2384,11 @@ fn find_quads(
     let other_band = hex_alpha(roles.pending, 0.22);
     let active_band = hex_alpha(roles.accent, 0.35);
     for (i, m) in matches.iter().enumerate() {
-        let band = if i == current { active_band } else { other_band };
+        let band = if i == current {
+            active_band
+        } else {
+            other_band
+        };
         range_quads(layout, m.clone(), band, &mut quads);
     }
     quads
@@ -2944,10 +3003,18 @@ mod tests {
             assert!(layout.blocks[1].rails.len() >= 3);
 
             assert_eq!(layout.blocks[2].span.kind, BlockKind::Fence);
-            assert_eq!(layout.blocks[2].gutter_labels.len(), 1, "language badge shown");
+            assert_eq!(
+                layout.blocks[2].gutter_labels.len(),
+                1,
+                "language badge shown"
+            );
 
             assert_eq!(layout.blocks[3].span.kind, BlockKind::Image);
-            assert_eq!(layout.blocks[3].frame_cards.len(), 1, "fallback card for missing image");
+            assert_eq!(
+                layout.blocks[3].frame_cards.len(),
+                1,
+                "fallback card for missing image"
+            );
         });
     }
 

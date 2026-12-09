@@ -8,7 +8,10 @@ fn a_note_with_frontmatter_splits_into_block_and_body_verbatim() {
     let source = "---\ntitle: wax\ntags: [capture]\n---\n\nfirst thought\n";
     let split = split_source(source);
     // comrak's block carries the blank line that separates it from the body, when there is one.
-    assert_eq!(split.frontmatter, Some("---\ntitle: wax\ntags: [capture]\n---\n\n"));
+    assert_eq!(
+        split.frontmatter,
+        Some("---\ntitle: wax\ntags: [capture]\n---\n\n")
+    );
     assert_eq!(split.body, "first thought\n");
     // The split is a pure borrow: frontmatter and body reassemble into the source exactly.
     let rejoined = format!("{}{}", split.frontmatter.unwrap_or(""), split.body);
@@ -31,9 +34,16 @@ fn a_note_without_frontmatter_is_all_body() {
 
 #[test]
 fn an_unclosed_frontmatter_block_is_not_frontmatter() {
-    let split = split_source("---\ntitle: wax\n\nno closing delimiter, so this is a rule and prose\n");
-    assert_eq!(split.frontmatter, None, "comrak only treats a closed block as frontmatter");
-    assert_eq!(split.body, "---\ntitle: wax\n\nno closing delimiter, so this is a rule and prose\n");
+    let split =
+        split_source("---\ntitle: wax\n\nno closing delimiter, so this is a rule and prose\n");
+    assert_eq!(
+        split.frontmatter, None,
+        "comrak only treats a closed block as frontmatter"
+    );
+    assert_eq!(
+        split.body,
+        "---\ntitle: wax\n\nno closing delimiter, so this is a rule and prose\n"
+    );
 }
 
 #[test]
@@ -63,14 +73,26 @@ fn a_frontmatter_title_wins_over_the_first_line() {
 
 #[test]
 fn a_quoted_frontmatter_title_reads_back_unquoted() {
-    assert_eq!(derive_title("---\ntitle: \"wax tablets\"\n---\n\nbody\n"), "wax tablets");
+    assert_eq!(
+        derive_title("---\ntitle: \"wax tablets\"\n---\n\nbody\n"),
+        "wax tablets"
+    );
 }
 
 #[test]
 fn tags_read_from_an_inline_list_and_from_a_block_list() {
-    assert_eq!(frontmatter_tags("---\ntags: [capture, quick]\n---\n\nbody\n"), ["capture", "quick"]);
-    assert_eq!(frontmatter_tags("---\ntags:\n  - capture\n  - quick\n---\n\nbody\n"), ["capture", "quick"]);
-    assert_eq!(frontmatter_tags("---\ntags: [capture]\n---\n\nbody\n"), ["capture"]);
+    assert_eq!(
+        frontmatter_tags("---\ntags: [capture, quick]\n---\n\nbody\n"),
+        ["capture", "quick"]
+    );
+    assert_eq!(
+        frontmatter_tags("---\ntags:\n  - capture\n  - quick\n---\n\nbody\n"),
+        ["capture", "quick"]
+    );
+    assert_eq!(
+        frontmatter_tags("---\ntags: [capture]\n---\n\nbody\n"),
+        ["capture"]
+    );
 }
 
 #[test]
@@ -82,20 +104,32 @@ fn a_note_without_a_tags_key_has_no_tags() {
 #[test]
 fn tags_under_another_list_belonging_to_a_different_key_are_not_read() {
     let source = "---\nrelated:\n  - wax\n  - harbor\ntitle: wax\n---\n\nbody\n";
-    assert!(frontmatter_tags(source).is_empty(), "the reader only follows the tags key's own list");
+    assert!(
+        frontmatter_tags(source).is_empty(),
+        "the reader only follows the tags key's own list"
+    );
     assert_eq!(derive_title(source), "wax");
 }
 
 #[test]
 fn a_snippet_is_the_first_prose_past_the_titles_own_line() {
     // A body-titled Note: the first line is the title's own, so the snippet starts past it.
-    assert_eq!(snippet("# wax tablets\n\nwipe, write, wipe."), "wipe, write, wipe.");
+    assert_eq!(
+        snippet("# wax tablets\n\nwipe, write, wipe."),
+        "wipe, write, wipe."
+    );
     // A frontmatter-titled Note: the body's first line is already past the title.
-    assert_eq!(snippet("---\ntitle: wax\n---\n\nfirst prose line\n"), "first prose line");
+    assert_eq!(
+        snippet("---\ntitle: wax\n---\n\nfirst prose line\n"),
+        "first prose line"
+    );
     // Heading markers strip off a snippet line, as they do off a title.
     assert_eq!(snippet("# t\n\n## sub heading"), "sub heading");
     // Blank lines between never reach the snippet, whatever the title's source.
-    assert_eq!(snippet("\n\n# t\n\n\nprose past a blank run"), "prose past a blank run");
+    assert_eq!(
+        snippet("\n\n# t\n\n\nprose past a blank run"),
+        "prose past a blank run"
+    );
 }
 
 #[test]
@@ -109,11 +143,18 @@ fn a_note_with_nothing_past_its_title_has_no_snippet() {
 fn a_long_snippet_line_cuts_at_its_last_whole_character() {
     let long = format!("# t\n\n{}", "x".repeat(200));
     let shown = snippet(&long);
-    assert_eq!(shown.chars().count(), 121, "120 characters and the ellipsis");
+    assert_eq!(
+        shown.chars().count(),
+        121,
+        "120 characters and the ellipsis"
+    );
     assert!(shown.ends_with('\u{2026}'));
     assert!(shown.trim_end_matches('\u{2026}').chars().all(|c| c == 'x'));
     // A line inside the limit keeps every character, ellipsis or not.
-    assert_eq!(snippet(&format!("# t\n\n{}", "x".repeat(120))), "x".repeat(120));
+    assert_eq!(
+        snippet(&format!("# t\n\n{}", "x".repeat(120))),
+        "x".repeat(120)
+    );
 }
 
 #[test]

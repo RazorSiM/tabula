@@ -76,7 +76,13 @@ pub(crate) fn seal_for(passphrase: &str) -> Sealed {
     OsRng.fill_bytes(&mut salt);
     let key = stretch(passphrase, &salt, ARGON2_M_KIB, ARGON2_T, ARGON2_P)
         .expect("the seal's own Argon2id parameters are valid");
-    Sealed { key, salt, m_kib: ARGON2_M_KIB, t: ARGON2_T, p: ARGON2_P }
+    Sealed {
+        key,
+        salt,
+        m_kib: ARGON2_M_KIB,
+        t: ARGON2_T,
+        p: ARGON2_P,
+    }
 }
 
 /// Seals `db` — the database's bytes — under `sealed`: the header, and the ciphertext
@@ -91,7 +97,11 @@ pub(crate) fn seal(sealed: &Sealed, db: &[u8]) -> Vec<u8> {
     file.extend_from_slice(&sealed.t.to_le_bytes());
     file.extend_from_slice(&sealed.p.to_le_bytes());
     file.extend_from_slice(&nonce);
-    file.extend(cipher.encrypt(&nonce, db).expect("the database seals under its derived key"));
+    file.extend(
+        cipher
+            .encrypt(&nonce, db)
+            .expect("the database seals under its derived key"),
+    );
     file
 }
 
@@ -104,13 +114,19 @@ pub(crate) fn unseal(passphrase: &str, file: &[u8]) -> Result<(Sealed, Vec<u8>),
         return Err(Refusal::NotASeal);
     }
     let at = |from: usize, len: usize| &file[from..from + len];
-    let salt: [u8; SALT_LEN] = at(MAGIC.len(), SALT_LEN).try_into().expect("the salt is 16 bytes");
+    let salt: [u8; SALT_LEN] = at(MAGIC.len(), SALT_LEN)
+        .try_into()
+        .expect("the salt is 16 bytes");
     let m_kib = u32::from_le_bytes(at(MAGIC.len() + SALT_LEN, 4).try_into().expect("4 bytes"));
     let t = u32::from_le_bytes(
-        at(MAGIC.len() + SALT_LEN + 4, 4).try_into().expect("4 bytes"),
+        at(MAGIC.len() + SALT_LEN + 4, 4)
+            .try_into()
+            .expect("4 bytes"),
     );
     let p = u32::from_le_bytes(
-        at(MAGIC.len() + SALT_LEN + 8, 4).try_into().expect("4 bytes"),
+        at(MAGIC.len() + SALT_LEN + 8, 4)
+            .try_into()
+            .expect("4 bytes"),
     );
     if m_kib > MAX_ARGON2_M_KIB || t > MAX_ARGON2_T || p > MAX_ARGON2_P {
         return Err(Refusal::NotASeal);
@@ -119,9 +135,21 @@ pub(crate) fn unseal(passphrase: &str, file: &[u8]) -> Result<(Sealed, Vec<u8>),
     let key = stretch(passphrase, &salt, m_kib, t, p)?;
     let cipher = XChaCha20Poly1305::new(chacha20poly1305::Key::from_slice(&key));
     let db = cipher
-        .decrypt(chacha20poly1305::XNonce::from_slice(nonce), &file[HEADER_LEN..])
+        .decrypt(
+            chacha20poly1305::XNonce::from_slice(nonce),
+            &file[HEADER_LEN..],
+        )
         .map_err(|_| Refusal::WrongPassphrase)?;
-    Ok((Sealed { key, salt, m_kib, t, p }, db))
+    Ok((
+        Sealed {
+            key,
+            salt,
+            m_kib,
+            t,
+            p,
+        },
+        db,
+    ))
 }
 
 /// Whether the bytes at rest are a sealed store — the launch's one question

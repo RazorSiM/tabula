@@ -6,8 +6,8 @@
 
 use std::fs;
 
-use tabula_core::file_mode::{read_source, save_source};
 use tabula::model::EditorModel;
+use tabula_core::file_mode::{read_source, save_source};
 
 const FIXTURE: &str = "# Harbor lights\n\nThe café beside the harbor keeps its light on after dark. 🧭\n\n- [ ] Check the tide\n- [x] Mark the route\n\n```rust\nfn main() {\n    println!(\"harbor\");\n}\n```\n\nThe harbor is quiet again.\n";
 

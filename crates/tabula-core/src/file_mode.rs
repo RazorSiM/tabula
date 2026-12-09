@@ -14,8 +14,7 @@ use std::path::{Path, PathBuf};
 /// fabricates a buffer for a file that would not read.
 pub fn read_source(path: &Path) -> io::Result<String> {
     let bytes = fs::read(path)?;
-    String::from_utf8(bytes)
-        .map_err(|_| io::Error::other(format!("{}: not UTF-8", path.display())))
+    String::from_utf8(bytes).map_err(|_| io::Error::other(format!("{}: not UTF-8", path.display())))
 }
 
 /// Writes the buffer back to the file, atomically (spec, "File mode"): the bytes land in a
@@ -48,9 +47,13 @@ pub fn save_bytes(path: &Path, bytes: &[u8]) -> io::Result<()> {
 /// The temporary a save writes before its rename: a sibling of the note file, so the rename
 /// stays inside one directory (a cross-device rename is not atomic).
 fn sibling_temp(path: &Path) -> PathBuf {
-    let dir = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."));
-    let name = path
-        .file_name()
-        .map_or_else(|| "note.md".to_owned(), |n| n.to_string_lossy().into_owned());
+    let dir = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let name = path.file_name().map_or_else(
+        || "note.md".to_owned(),
+        |n| n.to_string_lossy().into_owned(),
+    );
     dir.join(format!(".{name}.tabula-save"))
 }

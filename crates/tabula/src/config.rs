@@ -115,7 +115,9 @@ pub fn save_config(path: &Path, cfg: AppConfig) -> std::io::Result<()> {
         std::fs::create_dir_all(dir)?;
     }
     let scale = cfg.font_scale.clamp(MIN_FONT_SCALE, MAX_FONT_SCALE);
-    let opacity = cfg.glass_opacity.clamp(MIN_GLASS_OPACITY, MAX_GLASS_OPACITY);
+    let opacity = cfg
+        .glass_opacity
+        .clamp(MIN_GLASS_OPACITY, MAX_GLASS_OPACITY);
     let body = format!(
         "theme = {}\nfont_scale = {:.2}\nglass = {}\nglass_opacity = {:.2}\n",
         cfg.theme.name(),
@@ -186,7 +188,10 @@ mod tests {
     #[test]
     fn unknown_or_absent_config_returns_default() {
         let dir = TempDir::new().unwrap();
-        assert_eq!(load_config(&dir.path().join("absent")), AppConfig::default());
+        assert_eq!(
+            load_config(&dir.path().join("absent")),
+            AppConfig::default()
+        );
 
         let junk = dir.path().join("junk");
         std::fs::write(&junk, "theme = solarized-light\n").unwrap();

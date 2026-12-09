@@ -49,7 +49,11 @@ fn a_save_replaces_the_file_byte_for_byte_and_leaves_no_temporary() {
     fs::write(&path, "the old contents, about to be replaced\n").unwrap();
 
     file_mode::save_source(&path, SOURCE).unwrap();
-    assert_eq!(fs::read_to_string(&path).unwrap(), SOURCE, "the save replaced the file's bytes");
+    assert_eq!(
+        fs::read_to_string(&path).unwrap(),
+        SOURCE,
+        "the save replaced the file's bytes"
+    );
     assert_eq!(
         fs::read_dir(dir.path()).unwrap().count(),
         1,
@@ -68,8 +72,15 @@ fn a_failed_save_leaves_the_old_file_whole() {
     let missing_parent = dir.path().join("no-such-dir").join("note.md");
 
     let err = file_mode::save_source(&missing_parent, SOURCE).unwrap_err();
-    assert_eq!(err.kind(), ErrorKind::NotFound, "a missing parent directory errors");
-    assert!(!dir.path().join("no-such-dir").exists(), "nothing was created on the way");
+    assert_eq!(
+        err.kind(),
+        ErrorKind::NotFound,
+        "a missing parent directory errors"
+    );
+    assert!(
+        !dir.path().join("no-such-dir").exists(),
+        "nothing was created on the way"
+    );
 }
 
 /// A missing path is an error the caller surfaces; File mode never opens a buffer for a file

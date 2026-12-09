@@ -34,7 +34,10 @@ pub fn split_blocks(source: &str) -> Vec<Block> {
         // comrak's block may carry the blank line after its closer; the closer's own line ends
         // the content and the rest is the separator.
         let end = content_end(raw);
-        blocks.push(Block { content: raw[..end].to_owned(), tail: raw[end..].to_owned() });
+        blocks.push(Block {
+            content: raw[..end].to_owned(),
+            tail: raw[end..].to_owned(),
+        });
     }
     blocks.extend(split_body(split.body));
     blocks
@@ -77,7 +80,10 @@ pub fn heading(content: &str) -> Option<Heading> {
             let rest = &marked[marks..];
             if rest.is_empty() || rest.starts_with([' ', '\t']) {
                 let text = strip_closing(rest.trim());
-                return Some(Heading { level: marks as u8, text: text.to_owned() });
+                return Some(Heading {
+                    level: marks as u8,
+                    text: text.to_owned(),
+                });
             }
         }
     }
@@ -107,7 +113,10 @@ pub fn heading(content: &str) -> Option<Heading> {
                     .filter(|l| !l.is_empty())
                     .collect();
                 if !text.is_empty() {
-                    return Some(Heading { level, text: text.join(" ") });
+                    return Some(Heading {
+                        level,
+                        text: text.join(" "),
+                    });
                 }
             }
         }
@@ -217,13 +226,19 @@ fn split_body(body: &str) -> Vec<Block> {
     match fence {
         // The source ends inside an open fence: everything past the last block is its code,
         // the blank lines and the final newline included.
-        Some(_) => blocks.push(Block { content: body[block_start..].to_owned(), tail: String::new() }),
+        Some(_) => blocks.push(Block {
+            content: body[block_start..].to_owned(),
+            tail: String::new(),
+        }),
         None => {
             // The last block's content runs to its last non-blank line — a blank line's end or
             // the source's — and everything after it is its separator.
             let end = closed_at.unwrap_or(content_through);
             if block_start < end || end < body.len() {
-                blocks.push(Block { content: body[block_start..end].to_owned(), tail: body[end..].to_owned() });
+                blocks.push(Block {
+                    content: body[block_start..end].to_owned(),
+                    tail: body[end..].to_owned(),
+                });
             }
         }
     }
@@ -249,7 +264,11 @@ fn for_each_line(s: &str, mut f: impl FnMut(usize, &str)) {
     while at < s.len() {
         let line_end = s[at..].find('\n').map_or(s.len(), |i| at + i);
         f(at, &s[at..line_end]);
-        at = if line_end < s.len() { line_end + 1 } else { break };
+        at = if line_end < s.len() {
+            line_end + 1
+        } else {
+            break;
+        };
     }
 }
 

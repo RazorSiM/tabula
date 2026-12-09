@@ -276,7 +276,10 @@ mod tests {
     use super::*;
 
     fn highlight_rust(line: &str) -> Vec<(Range<usize>, Role)> {
-        highlight_block("rust", &[line]).into_iter().next().unwrap_or_default()
+        highlight_block("rust", &[line])
+            .into_iter()
+            .next()
+            .unwrap_or_default()
     }
 
     fn assert_covers(line: &str, spans: &[(Range<usize>, Role)]) {
@@ -285,7 +288,11 @@ mod tests {
             assert_eq!(range.start, cursor, "gap in {line:?}: {spans:?}");
             cursor = range.end;
         }
-        assert_eq!(cursor, line.len(), "incomplete coverage for {line:?}: {spans:?}");
+        assert_eq!(
+            cursor,
+            line.len(),
+            "incomplete coverage for {line:?}: {spans:?}"
+        );
     }
 
     #[test]
@@ -299,8 +306,14 @@ mod tests {
         let spans = highlight_rust("    println!(\"harbor\");");
         assert_covers("    println!(\"harbor\");", &spans);
         let roles: Vec<Role> = spans.iter().map(|(_, r)| *r).collect();
-        assert!(roles.contains(&Role::Fn) || roles.contains(&Role::Key), "println! is highlighted");
-        assert!(roles.contains(&Role::Str), "the string literal is highlighted");
+        assert!(
+            roles.contains(&Role::Fn) || roles.contains(&Role::Key),
+            "println! is highlighted"
+        );
+        assert!(
+            roles.contains(&Role::Str),
+            "the string literal is highlighted"
+        );
         assert!(roles.contains(&Role::Punct));
     }
 
@@ -325,8 +338,14 @@ mod tests {
     #[test]
     fn highlights_multiple_languages_and_multiline_comments() {
         for (lang, lines) in [
-            ("typescript", vec!["const port: number = 443;", "/* multi", "   line */"]),
-            ("python", vec!["def greet(name):", "    return f'hi {name}' # ok"]),
+            (
+                "typescript",
+                vec!["const port: number = 443;", "/* multi", "   line */"],
+            ),
+            (
+                "python",
+                vec!["def greet(name):", "    return f'hi {name}' # ok"],
+            ),
             ("nix", vec!["{ pkgs ? import <nixpkgs> {} }: pkgs.hello"]),
             ("json", vec!["{\"count\": 42, \"ok\": true}"]),
             ("bash", vec!["echo \"hello\" # world"]),

@@ -36,16 +36,34 @@ println!(\"harbor\");
     assert!(bytes.starts_with(b"%PDF-"), "the bytes are a PDF");
 
     let text = pdf_extract::extract_text_from_mem(&bytes).expect("the PDF's text extracts");
-    assert!(text.contains("harbor lights"), "the heading's text is in the PDF");
-    assert!(text.contains("ships after dark keep their own weather."), "the paragraph's text is in the PDF");
-    assert!(text.contains("chart the pier"), "the open task's text is in the PDF");
-    assert!(text.contains("warm the lantern"), "the done task's text is in the PDF");
+    assert!(
+        text.contains("harbor lights"),
+        "the heading's text is in the PDF"
+    );
+    assert!(
+        text.contains("ships after dark keep their own weather."),
+        "the paragraph's text is in the PDF"
+    );
+    assert!(
+        text.contains("chart the pier"),
+        "the open task's text is in the PDF"
+    );
+    assert!(
+        text.contains("warm the lantern"),
+        "the done task's text is in the PDF"
+    );
     assert!(text.contains("port"), "the table's header is in the PDF");
-    assert!(text.contains("lanterns"), "the table's cells are in the PDF");
+    assert!(
+        text.contains("lanterns"),
+        "the table's cells are in the PDF"
+    );
     // Typst highlights raw code token by token, so extractors re-space it; the characters
     // themselves are what proves the code is real, selectable text.
     let compact: String = text.chars().filter(|ch| !ch.is_whitespace()).collect();
-    assert!(compact.contains("println!(\"harbor\");"), "the fenced code is in the PDF");
+    assert!(
+        compact.contains("println!(\"harbor\");"),
+        "the fenced code is in the PDF"
+    );
     assert!(text.contains("the tide"), "the link's text is in the PDF");
 }
 
@@ -55,7 +73,10 @@ println!(\"harbor\");
 fn the_export_carries_its_own_font() {
     let bytes = pdf::compile("# harbor lights\n", &[SERIF, MONO]).expect("the note compiles");
     let embedded = String::from_utf8_lossy(&bytes);
-    assert!(embedded.contains("/FontFile2"), "the PDF embeds its font program");
+    assert!(
+        embedded.contains("/FontFile2"),
+        "the PDF embeds its font program"
+    );
 }
 
 /// The same note exports to the same bytes every time it is asked — the export carries no
@@ -65,7 +86,10 @@ fn the_same_note_exports_to_the_same_bytes() {
     let source = "# wax tablets\n\nwipe, write, wipe.\n";
     let first = pdf::compile(source, &[SERIF, MONO]).expect("the first export");
     let second = pdf::compile(source, &[SERIF, MONO]).expect("the second export");
-    assert_eq!(first, second, "no clock, no metadata churn: the bytes agree");
+    assert_eq!(
+        first, second,
+        "no clock, no metadata churn: the bytes agree"
+    );
 }
 
 #[test]
@@ -84,7 +108,10 @@ fn pdf_export_embeds_in_memory_images_and_footnotes() {
     let bytes = pdf::compile_with_assets(source, &[SERIF, MONO], &assets).expect("pdf compiles");
     assert!(bytes.starts_with(b"%PDF-"));
     let text = pdf_extract::extract_text_from_mem(&bytes).expect("extracts text");
-    assert!(text.contains("Footnote body."), "footnote renders into PDF: {text}");
+    assert!(
+        text.contains("Footnote body."),
+        "footnote renders into PDF: {text}"
+    );
 }
 
 #[test]
@@ -93,8 +120,14 @@ fn inline_code_with_typst_syntax_and_backticks_compiles_and_extracts() {
     let bytes = pdf::compile(source, &[SERIF, MONO]).expect("inline code compiles");
     let text = pdf_extract::extract_text_from_mem(&bytes).expect("extracts text");
     let compact: String = text.chars().filter(|ch| !ch.is_whitespace()).collect();
-    assert!(compact.contains("#set[x]"), "typst-like inline code preserved: {text}");
-    assert!(compact.contains("codewith`tick"), "backtick inline code preserved: {text}");
+    assert!(
+        compact.contains("#set[x]"),
+        "typst-like inline code preserved: {text}"
+    );
+    assert!(
+        compact.contains("codewith`tick"),
+        "backtick inline code preserved: {text}"
+    );
 }
 
 #[test]

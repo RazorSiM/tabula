@@ -163,10 +163,7 @@ impl BlockKind {
             if is_task_prefix(trimmed).is_some() {
                 return BlockKind::TaskList;
             }
-            if trimmed.starts_with("- ")
-                || trimmed.starts_with("* ")
-                || trimmed.starts_with("+ ")
-            {
+            if trimmed.starts_with("- ") || trimmed.starts_with("* ") || trimmed.starts_with("+ ") {
                 return BlockKind::BulletList;
             }
             if ordered_prefix_len(trimmed).is_some() {
@@ -187,7 +184,12 @@ impl BlockKind {
 /// trimmed line, returning `(done, prefix_bytes_including_trailing_space_if_any)`.
 pub fn is_task_prefix(trimmed: &str) -> Option<(bool, usize)> {
     let b = trimmed.as_bytes();
-    if b.len() < 5 || !matches!(b[0], b'-' | b'*' | b'+') || b[1] != b' ' || b[2] != b'[' || b[4] != b']' {
+    if b.len() < 5
+        || !matches!(b[0], b'-' | b'*' | b'+')
+        || b[1] != b' '
+        || b[2] != b'['
+        || b[4] != b']'
+    {
         return None;
     }
     let done = match b[3] {
@@ -307,11 +309,7 @@ pub fn parse_quote_prefix(raw_line: &str) -> (usize, usize) {
             break;
         }
     }
-    if depth == 0 {
-        (0, 0)
-    } else {
-        (depth, idx)
-    }
+    if depth == 0 { (0, 0) } else { (depth, idx) }
 }
 
 /// Returns the byte range of the contiguous word/whitespace/punctuation run containing `offset`.
@@ -448,12 +446,10 @@ fn is_table_block(content: &str) -> bool {
     }
     let inner = sep.trim().trim_matches('|');
     !inner.is_empty()
-        && inner
-            .split('|')
-            .all(|cell| {
-                let c = cell.trim();
-                !c.is_empty() && c.bytes().all(|b| matches!(b, b'-' | b':'))
-            })
+        && inner.split('|').all(|cell| {
+            let c = cell.trim();
+            !c.is_empty() && c.bytes().all(|b| matches!(b, b'-' | b':'))
+        })
 }
 
 /// The authoritative buffer and everything that moves through it.
@@ -971,9 +967,9 @@ impl EditorModel {
         let end = self.snap_to_char(range.end).max(start);
         let deleted_has_nl = self.source[start..end].contains('\n');
         let can_coalesce = !deleted_has_nl
-            && self.last_edit.is_some_and(|prev| {
-                prev.kind == EditGroupKind::Backspace && prev.caret == end
-            });
+            && self
+                .last_edit
+                .is_some_and(|prev| prev.kind == EditGroupKind::Backspace && prev.caret == end);
         if !can_coalesce {
             self.push_undo();
         } else {
@@ -1967,9 +1963,15 @@ mod tests {
         assert_eq!(BlockKind::detect("---"), BlockKind::Rule);
         assert_eq!(BlockKind::detect("***"), BlockKind::Rule);
         assert_eq!(BlockKind::detect("- - -"), BlockKind::Rule);
-        assert_eq!(BlockKind::detect("- item 1\n- item 2"), BlockKind::BulletList);
+        assert_eq!(
+            BlockKind::detect("- item 1\n- item 2"),
+            BlockKind::BulletList
+        );
         assert_eq!(BlockKind::detect("* item"), BlockKind::BulletList);
-        assert_eq!(BlockKind::detect("1. first\n2. second"), BlockKind::OrderedList);
+        assert_eq!(
+            BlockKind::detect("1. first\n2. second"),
+            BlockKind::OrderedList
+        );
         assert_eq!(BlockKind::detect("> quoted line"), BlockKind::Blockquote);
         assert_eq!(
             BlockKind::detect("| col | val |\n| --- | --- |\n| a | 1 |"),
@@ -2014,7 +2016,10 @@ mod tests {
         let setext_model = EditorModel::new("Setext Section\n---\n\nParagraph");
         let setext_spans = setext_model.spans();
         assert_eq!(setext_spans[0].kind, BlockKind::Heading(2));
-        assert_eq!(&setext_model.source[setext_spans[0].content.clone()], "Setext Section\n---");
+        assert_eq!(
+            &setext_model.source[setext_spans[0].content.clone()],
+            "Setext Section\n---"
+        );
         assert_eq!(BlockKind::detect("  - [X] Nested"), BlockKind::TaskList);
 
         let mut model = EditorModel::new("  - [ ] Nested");
@@ -2076,7 +2081,10 @@ mod tests {
 
     #[test]
     fn indented_fences_mid_doc_rules_and_plus_tasks_detect_cleanly() {
-        assert_eq!(BlockKind::detect("  ```rust\nlet x = 1;\n  ```"), BlockKind::Fence);
+        assert_eq!(
+            BlockKind::detect("  ```rust\nlet x = 1;\n  ```"),
+            BlockKind::Fence
+        );
         let mid_doc = EditorModel::new("intro\n\n---\nfoo\n---");
         let spans = mid_doc.spans();
         assert_ne!(spans[1].kind, BlockKind::Frontmatter);
@@ -2104,7 +2112,11 @@ mod tests {
             model.insert(ch);
         }
         assert_eq!(model.source, "hello world");
-        assert_eq!(model.undo.len(), 2, "two words coalesce into two undo steps");
+        assert_eq!(
+            model.undo.len(),
+            2,
+            "two words coalesce into two undo steps"
+        );
 
         assert!(model.undo());
         assert_eq!(model.source, "hello ");

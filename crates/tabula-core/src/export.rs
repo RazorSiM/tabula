@@ -29,7 +29,11 @@ pub fn pdf_file_name(source: &str) -> String {
 /// A Note's export's default file name with `ext` on the end.
 fn file_name_with_ext(source: &str, ext: &str) -> String {
     let slug = slugify(&derive_title(source));
-    let base = if slug.is_empty() { "untitled" } else { slug.as_str() };
+    let base = if slug.is_empty() {
+        "untitled"
+    } else {
+        slug.as_str()
+    };
     format!("{base}.{ext}")
 }
 
@@ -81,8 +85,14 @@ mod tests {
     #[test]
     fn the_default_file_name_slugifies_the_title() {
         assert_eq!(file_name("# wax tablets"), "wax-tablets.md");
-        assert_eq!(file_name("# Wax, Tablets! (second draft)"), "wax-tablets-second-draft.md");
-        assert_eq!(file_name("ships after dark — their own weather."), "ships-after-dark-their-own-weather.md");
+        assert_eq!(
+            file_name("# Wax, Tablets! (second draft)"),
+            "wax-tablets-second-draft.md"
+        );
+        assert_eq!(
+            file_name("ships after dark — their own weather."),
+            "ships-after-dark-their-own-weather.md"
+        );
     }
 
     /// The frontmatter's `title` is the title the export names by, as every surface reads it.
@@ -117,7 +127,10 @@ mod tests {
     fn the_pdf_file_name_is_the_same_slug_with_pdf_on_the_end() {
         assert_eq!(pdf_file_name("# wax tablets"), "wax-tablets.pdf");
         assert_eq!(pdf_file_name(""), "untitled.pdf");
-        assert_eq!(pdf_file_name("---\ntitle: harbor lights\n---\n\nbody\n"), "harbor-lights.pdf");
+        assert_eq!(
+            pdf_file_name("---\ntitle: harbor lights\n---\n\nbody\n"),
+            "harbor-lights.pdf"
+        );
     }
 
     /// The export writes the stored source byte for byte — frontmatter, body, trailing
@@ -127,11 +140,19 @@ mod tests {
     fn the_export_writes_the_source_byte_for_byte() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("out.md");
-        let source = "---\ntitle: wax tablets\nauthor: raz\n---\n\n# wax tablets\n\nwipe, write, wipe.\n";
+        let source =
+            "---\ntitle: wax tablets\nauthor: raz\n---\n\n# wax tablets\n\nwipe, write, wipe.\n";
 
         save(&path, source).expect("the export writes");
-        assert_eq!(std::fs::read(&path).unwrap(), source.as_bytes(), "every byte of the source is the export's");
-        assert!(!dir.path().join(".out.md.tabula-save").exists(), "the temporary is gone once renamed");
+        assert_eq!(
+            std::fs::read(&path).unwrap(),
+            source.as_bytes(),
+            "every byte of the source is the export's"
+        );
+        assert!(
+            !dir.path().join(".out.md.tabula-save").exists(),
+            "the temporary is gone once renamed"
+        );
 
         // A write that fails leaves the old file whole: the path stays a directory.
         let not_a_file = dir.path();

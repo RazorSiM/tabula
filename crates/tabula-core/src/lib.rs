@@ -13,4 +13,6 @@ pub use blocks::{
     merge_blocks, split_blocks,
 };
 pub use note::{derive_title, frontmatter_tags, relative_date, short_date, snippet, split_source};
-pub use store::{ASSET_URI_PREFIX, Asset, Error as StoreError, ListedNote, NoteId, SearchHit, Store, asset_id};
+pub use store::{
+    ASSET_URI_PREFIX, Asset, Error as StoreError, ListedNote, NoteId, SearchHit, Store, asset_id,
+};

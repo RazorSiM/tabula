@@ -99,8 +99,14 @@ fn a_merged_block_re_splits_into_the_same_two_constructs() {
     assert_eq!(
         blocks,
         vec![
-            Block { content: "ships after dark.".into(), tail: "\n\n".into() },
-            Block { content: "- [ ] chart the pier\n- [x] warm the lantern".into(), tail: String::new() },
+            Block {
+                content: "ships after dark.".into(),
+                tail: "\n\n".into()
+            },
+            Block {
+                content: "- [ ] chart the pier\n- [x] warm the lantern".into(),
+                tail: String::new()
+            },
         ],
         "the merged source re-splits into paragraph and task list"
     );
@@ -151,8 +157,14 @@ fn edge_shapes_never_corrupt_the_model() {
     assert_eq!(
         with_empty,
         vec![
-            Block { content: "a".into(), tail: "\n\n\n\n".into() },
-            Block { content: "b".into(), tail: String::new() },
+            Block {
+                content: "a".into(),
+                tail: "\n\n\n\n".into()
+            },
+            Block {
+                content: "b".into(),
+                tail: String::new()
+            },
         ]
     );
 
@@ -185,14 +197,24 @@ fn a_whole_edited_note_round_trips_and_so_does_every_block_of_it() {
                 ---\n\n\
                 ```rust\nnever closed\n";
     let blocks = round_trip(note);
-    assert_eq!(blocks.len(), 9, "frontmatter, seven constructs and the open fence");
+    assert_eq!(
+        blocks.len(),
+        9,
+        "frontmatter, seven constructs and the open fence"
+    );
     for (i, b) in blocks.iter().enumerate() {
         let lone = round_trip(&merge_blocks(std::slice::from_ref(b)));
         assert_eq!(lone.len(), 1, "block {i} re-splits as one block");
-        assert_eq!(&lone[0], b, "block {i} survives its own round-trip unchanged");
+        assert_eq!(
+            &lone[0], b,
+            "block {i} survives its own round-trip unchanged"
+        );
     }
 
     // And the whole note re-splits idempotently, whatever the session did to it.
     let again = split_blocks(&merge_blocks(&blocks));
-    assert_eq!(again, blocks, "re-splitting the whole edited note changes nothing");
+    assert_eq!(
+        again, blocks,
+        "re-splitting the whole edited note changes nothing"
+    );
 }

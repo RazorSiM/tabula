@@ -25,14 +25,20 @@ fn opening_creates_one_database_file_and_nothing_else() {
         .expect("the temp directory is readable")
         .collect();
     assert_eq!(entries.len(), 1, "the store is exactly one file");
-    assert!(dir.path().join("notes.db").is_file(), "the SQLite database itself");
+    assert!(
+        dir.path().join("notes.db").is_file(),
+        "the SQLite database itself"
+    );
 }
 
 #[test]
 fn a_saved_note_round_trips_its_source_verbatim() {
     let (_dir, store) = harness();
     let id: NoteId = store
-        .save_note("---\ntitle: wax\ntags: [capture, quick]\n---\n\n# first thought\n", NOW)
+        .save_note(
+            "---\ntitle: wax\ntags: [capture, quick]\n---\n\n# first thought\n",
+            NOW,
+        )
         .expect("the note saves");
     assert_eq!(store.note_count().expect("the count reads"), 1);
     assert_eq!(
@@ -45,11 +51,21 @@ fn a_saved_note_round_trips_its_source_verbatim() {
 #[test]
 fn an_updated_note_keeps_one_row_and_round_trips_its_new_source() {
     let (_dir, store) = harness();
-    let id = store.save_note("first thought\n", NOW).expect("the note saves");
+    let id = store
+        .save_note("first thought\n", NOW)
+        .expect("the note saves");
     store
-        .update_note(id, "---\ntitle: wax\ntags: [capture]\n---\n\nrewritten\n", NOW + 60.0)
+        .update_note(
+            id,
+            "---\ntitle: wax\ntags: [capture]\n---\n\nrewritten\n",
+            NOW + 60.0,
+        )
         .expect("the update writes");
-    assert_eq!(store.note_count().expect("the count reads"), 1, "an update never adds a row");
+    assert_eq!(
+        store.note_count().expect("the count reads"),
+        1,
+        "an update never adds a row"
+    );
     assert_eq!(
         store.note_source(id).expect("the source reads"),
         "---\ntitle: wax\ntags: [capture]\n---\n\nrewritten\n"
@@ -60,9 +76,14 @@ fn an_updated_note_keeps_one_row_and_round_trips_its_new_source() {
 fn search_finds_a_note_by_title_body_and_tag() {
     let (_dir, store) = harness();
     store
-        .save_note("---\ntitle: wax tablets\ntags: [capture]\n---\n\nwipe, write, wipe\n", NOW)
+        .save_note(
+            "---\ntitle: wax tablets\ntags: [capture]\n---\n\nwipe, write, wipe\n",
+            NOW,
+        )
         .expect("the note saves");
-    store.save_note("# harbor lights\n\nships after dark\n", NOW).expect("the note saves");
+    store
+        .save_note("# harbor lights\n\nships after dark\n", NOW)
+        .expect("the note saves");
 
     let find = |query: &str| -> Vec<String> {
         store
@@ -76,16 +97,24 @@ fn search_finds_a_note_by_title_body_and_tag() {
     assert_eq!(find("wipe"), ["wax tablets"], "by body");
     assert_eq!(find("capture"), ["wax tablets"], "by tag");
     assert_eq!(find("harbor"), ["harbor lights"], "by derived title");
-    assert!(find("harbor").iter().all(|t| t != "wax tablets"), "the other note stays out");
+    assert!(
+        find("harbor").iter().all(|t| t != "wax tablets"),
+        "the other note stays out"
+    );
 }
 
 #[test]
 fn search_matches_prefixes_and_multiple_terms_across_columns() {
     let (_dir, store) = harness();
     store
-        .save_note("---\ntitle: wax tablets\ntags: [capture]\n---\n\nwipe, write, wipe\n", NOW)
+        .save_note(
+            "---\ntitle: wax tablets\ntags: [capture]\n---\n\nwipe, write, wipe\n",
+            NOW,
+        )
         .expect("the note saves");
-    store.save_note("# harbor lights\n\nships after dark\n", NOW).expect("the note saves");
+    store
+        .save_note("# harbor lights\n\nships after dark\n", NOW)
+        .expect("the note saves");
 
     let find = |query: &str| -> Vec<String> {
         store
@@ -95,13 +124,20 @@ fn search_matches_prefixes_and_multiple_terms_across_columns() {
             .map(|hit| hit.title)
             .collect()
     };
-    assert_eq!(find("wax tab"), ["wax tablets"], "prefix terms across title words");
+    assert_eq!(
+        find("wax tab"),
+        ["wax tablets"],
+        "prefix terms across title words"
+    );
     assert_eq!(
         find("wipe capture"),
         ["wax tablets"],
         "terms may span body and tags"
     );
-    assert!(find("wax harbor").is_empty(), "a note must match every term");
+    assert!(
+        find("wax harbor").is_empty(),
+        "a note must match every term"
+    );
 }
 
 #[test]
@@ -118,9 +154,17 @@ fn an_empty_query_matches_nothing() {
 fn a_title_match_outranks_a_body_match_however_new_the_body_is() {
     let (_dir, store) = harness();
     // The title match is a day old; the body match is being written right now.
-    store.save_note("---\ntitle: needle\n---\n\nunrelated prose\n", NOW - 86_400.0).expect("the note saves");
     store
-        .save_note("# prose\n\nmany words many words many words needle many words\n", NOW)
+        .save_note(
+            "---\ntitle: needle\n---\n\nunrelated prose\n",
+            NOW - 86_400.0,
+        )
+        .expect("the note saves");
+    store
+        .save_note(
+            "# prose\n\nmany words many words many words needle many words\n",
+            NOW,
+        )
         .expect("the note saves");
     let hits = store.search("needle", 10, NOW).expect("search runs");
     assert_eq!(hits[0].title, "needle", "relevance outranks recency");
@@ -130,8 +174,12 @@ fn a_title_match_outranks_a_body_match_however_new_the_body_is() {
 fn equally_relevant_hits_rank_the_newest_note_first() {
     let (_dir, store) = harness();
     let same_source = "the same thought twice\n";
-    store.save_note(same_source, NOW - 30.0 * 86_400.0).expect("the older note saves");
-    let newer = store.save_note(same_source, NOW).expect("the newer note saves");
+    store
+        .save_note(same_source, NOW - 30.0 * 86_400.0)
+        .expect("the older note saves");
+    let newer = store
+        .save_note(same_source, NOW)
+        .expect("the newer note saves");
     let hits = store.search("thought", 10, NOW).expect("search runs");
     assert_eq!(hits[0].id, newer, "recency favors the newer note");
     assert_eq!(hits.len(), 2);
@@ -141,21 +189,36 @@ fn equally_relevant_hits_rank_the_newest_note_first() {
 fn search_respects_the_limit() {
     let (_dir, store) = harness();
     for i in 0..5 {
-        store.save_note(&format!("thought number {i}\n"), NOW + i as f64).expect("the note saves");
+        store
+            .save_note(&format!("thought number {i}\n"), NOW + i as f64)
+            .expect("the note saves");
     }
-    assert_eq!(store.search("thought", 3, NOW).expect("search runs").len(), 3);
+    assert_eq!(
+        store.search("thought", 3, NOW).expect("search runs").len(),
+        3
+    );
 }
 
 #[test]
 fn an_updated_note_is_searched_by_its_new_text_not_its_old() {
     let (_dir, store) = harness();
-    let id = store.save_note("first thought\n", NOW).expect("the note saves");
-    store.update_note(id, "rewritten thought\n", NOW + 1.0).expect("the update writes");
+    let id = store
+        .save_note("first thought\n", NOW)
+        .expect("the note saves");
+    store
+        .update_note(id, "rewritten thought\n", NOW + 1.0)
+        .expect("the update writes");
     assert!(
-        store.search("first", 10, NOW).expect("search runs").is_empty(),
+        store
+            .search("first", 10, NOW)
+            .expect("search runs")
+            .is_empty(),
         "the old text no longer matches"
     );
-    assert_eq!(store.search("rewritten", 10, NOW).expect("search runs")[0].id, id);
+    assert_eq!(
+        store.search("rewritten", 10, NOW).expect("search runs")[0].id,
+        id
+    );
 }
 
 /// The All Notes list's unfiltered rows: every note, most recently updated first — an update
@@ -163,10 +226,16 @@ fn an_updated_note_is_searched_by_its_new_text_not_its_old() {
 #[test]
 fn list_notes_orders_most_recently_updated_first() {
     let (_dir, store) = harness();
-    store.save_note("# oldest\n", NOW - 2.0 * 86_400.0).expect("the note saves");
-    let moved = store.save_note("# middle\n", NOW - 86_400.0).expect("the note saves");
+    store
+        .save_note("# oldest\n", NOW - 2.0 * 86_400.0)
+        .expect("the note saves");
+    let moved = store
+        .save_note("# middle\n", NOW - 86_400.0)
+        .expect("the note saves");
     store.save_note("# newest\n", NOW).expect("the note saves");
-    store.update_note(moved, "# middle rewritten\n", NOW).expect("the update writes");
+    store
+        .update_note(moved, "# middle rewritten\n", NOW)
+        .expect("the update writes");
 
     let titles: Vec<String> = store
         .list_notes()
@@ -212,9 +281,14 @@ fn one_listed_note_carries_title_tags_clock_and_snippet() {
 fn the_all_notes_filter_narrows_by_title_body_and_tag() {
     let (_dir, store) = harness();
     store
-        .save_note("---\ntitle: wax tablets\ntags: [capture]\n---\n\nwipe, write, wipe\n", NOW)
+        .save_note(
+            "---\ntitle: wax tablets\ntags: [capture]\n---\n\nwipe, write, wipe\n",
+            NOW,
+        )
         .expect("the note saves");
-    store.save_note("# harbor lights\n\nships after dark\n", NOW - 60.0).expect("the note saves");
+    store
+        .save_note("# harbor lights\n\nships after dark\n", NOW - 60.0)
+        .expect("the note saves");
 
     let matches = |query: &str| -> Vec<String> {
         store
@@ -228,12 +302,23 @@ fn the_all_notes_filter_narrows_by_title_body_and_tag() {
     assert_eq!(matches("wipe"), ["wax tablets"], "by body");
     assert_eq!(matches("capture"), ["wax tablets"], "by tag");
     assert!(
-        store.filter_notes("", 10, NOW).expect("the filter runs").is_empty(),
+        store
+            .filter_notes("", 10, NOW)
+            .expect("the filter runs")
+            .is_empty(),
         "an empty filter matches nothing — the unfiltered list is list_notes"
     );
-    let filtered = store.filter_notes("wipe", 10, NOW).expect("the filter runs");
-    assert_eq!(filtered[0].snippet, "wipe, write, wipe", "a filtered row carries its snippet too");
-    assert_eq!(filtered[0].updated_at, NOW, "and the clock it was last updated");
+    let filtered = store
+        .filter_notes("wipe", 10, NOW)
+        .expect("the filter runs");
+    assert_eq!(
+        filtered[0].snippet, "wipe, write, wipe",
+        "a filtered row carries its snippet too"
+    );
+    assert_eq!(
+        filtered[0].updated_at, NOW,
+        "and the clock it was last updated"
+    );
 }
 
 /// The All Notes filter respects its limit, like the Palette's search does.
@@ -241,9 +326,17 @@ fn the_all_notes_filter_narrows_by_title_body_and_tag() {
 fn the_all_notes_filter_respects_the_limit() {
     let (_dir, store) = harness();
     for i in 0..5 {
-        store.save_note(&format!("thought number {i}\n"), NOW + i as f64).expect("the note saves");
+        store
+            .save_note(&format!("thought number {i}\n"), NOW + i as f64)
+            .expect("the note saves");
     }
-    assert_eq!(store.filter_notes("thought", 3, NOW).expect("the filter runs").len(), 3);
+    assert_eq!(
+        store
+            .filter_notes("thought", 3, NOW)
+            .expect("the filter runs")
+            .len(),
+        3
+    );
 }
 
 /// Delete: the note's row and its FTS mirror leave together — search
@@ -252,14 +345,29 @@ fn the_all_notes_filter_respects_the_limit() {
 fn a_deleted_note_is_gone_from_search_and_the_list_while_the_others_survive() {
     let (_dir, store) = harness();
     let wax = store
-        .save_note("---\ntitle: wax tablets\ntags: [capture]\n---\n\nwipe, write, wipe\n", NOW)
+        .save_note(
+            "---\ntitle: wax tablets\ntags: [capture]\n---\n\nwipe, write, wipe\n",
+            NOW,
+        )
         .expect("the note saves");
-    store.save_note("# harbor lights\n\nships after dark\n", NOW + 1.0).expect("the note saves");
+    store
+        .save_note("# harbor lights\n\nships after dark\n", NOW + 1.0)
+        .expect("the note saves");
 
-    assert!(store.delete_note(wax).expect("the delete writes"), "a note the store holds is removed");
-    assert_eq!(store.note_count().expect("the count reads"), 1, "the row is gone");
     assert!(
-        store.search("wipe", 10, NOW).expect("search runs").is_empty(),
+        store.delete_note(wax).expect("the delete writes"),
+        "a note the store holds is removed"
+    );
+    assert_eq!(
+        store.note_count().expect("the count reads"),
+        1,
+        "the row is gone"
+    );
+    assert!(
+        store
+            .search("wipe", 10, NOW)
+            .expect("search runs")
+            .is_empty(),
         "the FTS mirror went with the row"
     );
     let titles: Vec<String> = store
@@ -268,7 +376,11 @@ fn a_deleted_note_is_gone_from_search_and_the_list_while_the_others_survive() {
         .into_iter()
         .map(|note| note.title)
         .collect();
-    assert_eq!(titles, ["harbor lights"], "the other note survives the list");
+    assert_eq!(
+        titles,
+        ["harbor lights"],
+        "the other note survives the list"
+    );
     assert_eq!(
         store.search("harbor", 10, NOW).expect("search runs").len(),
         1,
@@ -334,7 +446,10 @@ fn a_backup_lands_timestamped_beside_the_live_database() {
 fn a_backup_opens_as_a_valid_store_with_identical_content() {
     let (_dir, store) = harness();
     let wax = store
-        .save_note("---\ntitle: wax\ntags: [capture]\n---\n\nwipe, write, wipe\n", NOW)
+        .save_note(
+            "---\ntitle: wax\ntags: [capture]\n---\n\nwipe, write, wipe\n",
+            NOW,
+        )
         .expect("the note saves");
     let harbor = store
         .save_note("# harbor lights\n\nships after dark\n", NOW + 1.0)
@@ -342,7 +457,10 @@ fn a_backup_opens_as_a_valid_store_with_identical_content() {
     let snapshot = store.backup(NOW + 60.0).expect("the backup writes");
 
     let copy = Store::open(&snapshot, PASSPHRASE).expect("the snapshot opens as a store");
-    assert!(copy.integrity_ok().expect("the integrity check runs"), "the snapshot is integrity-checked");
+    assert!(
+        copy.integrity_ok().expect("the integrity check runs"),
+        "the snapshot is integrity-checked"
+    );
     assert_eq!(copy.note_count().expect("the count reads"), 2);
     assert_eq!(
         copy.note_source(wax).expect("the source reads"),
@@ -353,7 +471,9 @@ fn a_backup_opens_as_a_valid_store_with_identical_content() {
         copy.note_source(harbor).expect("the source reads"),
         "# harbor lights\n\nships after dark\n"
     );
-    let hits = copy.search("wipe", 10, NOW + 60.0).expect("the search runs");
+    let hits = copy
+        .search("wipe", 10, NOW + 60.0)
+        .expect("the search runs");
     assert_eq!(hits.len(), 1, "the FTS mirror came along");
     assert_eq!(hits[0].id, wax, "and finds the note it mirrors");
 }
@@ -408,9 +528,13 @@ fn an_empty_store_backs_up_to_an_empty_valid_snapshot() {
 fn assets_save_deduplicate_by_hash_and_survive_backups() {
     let (dir, store) = harness();
     let payload = b"\x89PNG\r\n\x1a\nfake-image-bytes";
-    let id1 = store.save_asset("image/png", "png", payload, NOW).expect("asset saves");
+    let id1 = store
+        .save_asset("image/png", "png", payload, NOW)
+        .expect("asset saves");
     let before = std::fs::read(dir.path().join("notes.db")).expect("read sealed db");
-    let id2 = store.save_asset("image/png", "png", payload, NOW + 1.0).expect("dedups");
+    let id2 = store
+        .save_asset("image/png", "png", payload, NOW + 1.0)
+        .expect("dedups");
     assert_eq!(id1, id2);
     assert!(id1.ends_with(".png"));
     assert_eq!(
@@ -426,7 +550,10 @@ fn assets_save_deduplicate_by_hash_and_survive_backups() {
 
     let snapshot = store.backup(NOW + 2.0).expect("backup");
     let copy = Store::open(&snapshot, PASSPHRASE).expect("reopen backup");
-    assert_eq!(copy.load_asset(&id1).expect("query").expect("exists").bytes, payload);
+    assert_eq!(
+        copy.load_asset(&id1).expect("query").expect("exists").bytes,
+        payload
+    );
     drop(dir);
 }
 
@@ -459,8 +586,12 @@ fn gc_assets_prunes_unreferenced_blobs_and_keeps_referenced() {
     let dir = TempDir::new().expect("tempdir");
     let db = dir.path().join("notes.db");
     let store = Store::open(&db, PASSPHRASE).expect("open");
-    let used_id = store.save_asset("image/png", "png", b"used-png", NOW).expect("save used");
-    let orphan_id = store.save_asset("image/png", "png", b"orphan-png", NOW).expect("save orphan");
+    let used_id = store
+        .save_asset("image/png", "png", b"used-png", NOW)
+        .expect("save used");
+    let orphan_id = store
+        .save_asset("image/png", "png", b"orphan-png", NOW)
+        .expect("save orphan");
     store
         .save_note(&format!("![keep](tabula-asset://{used_id})\n"), NOW)
         .expect("save note");
@@ -479,9 +610,13 @@ fn export_all_and_import_markdown_paths_round_trip() {
     let dir = TempDir::new().expect("tempdir");
     let db1 = dir.path().join("store1.db");
     let store1 = Store::open(&db1, PASSPHRASE).expect("open1");
-    let asset_id = store1.save_asset("image/png", "png", b"png-data", NOW).expect("asset");
+    let asset_id = store1
+        .save_asset("image/png", "png", b"png-data", NOW)
+        .expect("asset");
     store1.save_note("# Harbor\n\nFirst.", NOW).expect("n1");
-    store1.save_note("# Harbor\n\nSecond.", NOW + 1.0).expect("n2");
+    store1
+        .save_note("# Harbor\n\nSecond.", NOW + 1.0)
+        .expect("n2");
     store1
         .save_note(&format!("![pic](tabula-asset://{asset_id})\n"), NOW + 2.0)
         .expect("n3");
@@ -494,6 +629,11 @@ fn export_all_and_import_markdown_paths_round_trip() {
 
     let db2 = dir.path().join("store2.db");
     let store2 = Store::open(&db2, PASSPHRASE).expect("open2");
-    assert_eq!(store2.import_markdown_paths(&[out_dir], NOW + 3.0).expect("import"), 3);
+    assert_eq!(
+        store2
+            .import_markdown_paths(&[out_dir], NOW + 3.0)
+            .expect("import"),
+        3
+    );
     assert_eq!(store2.note_count().expect("count"), 3);
 }

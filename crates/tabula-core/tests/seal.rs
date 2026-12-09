@@ -40,7 +40,10 @@ fn the_database_file_at_rest_holds_no_plaintext_note_content() {
     let bytes = file_bytes(&db);
     let text = String::from_utf8_lossy(&bytes);
     for word in ["harbor lights", "ships after dark", "weather"] {
-        assert!(!text.contains(word), "the file at rest never holds {word:?}");
+        assert!(
+            !text.contains(word),
+            "the file at rest never holds {word:?}"
+        );
     }
     assert!(
         !bytes.starts_with(b"SQLite format 3\x00"),
@@ -86,7 +89,10 @@ fn a_wrong_passphrase_refuses_cleanly_and_the_store_stays_sealed() {
         Err(e) => panic!("the refusal is its own clean kind, not {e:?}"),
     }
     assert_eq!(file_bytes(&db), before, "the refusal wrote nothing");
-    assert!(Store::open(&db, PASSPHRASE).is_ok(), "the right passphrase still opens");
+    assert!(
+        Store::open(&db, PASSPHRASE).is_ok(),
+        "the right passphrase still opens"
+    );
 }
 
 /// Backup snapshots are sealed equivalently: the snapshot's bytes hold no
@@ -104,10 +110,19 @@ fn backups_are_sealed_equivalently() {
     let bytes = file_bytes(&snapshot);
     let text = String::from_utf8_lossy(&bytes);
     for word in ["harbor lights", "ships after dark", "weather"] {
-        assert!(!text.contains(word), "the snapshot never holds {word:?} in the clear");
+        assert!(
+            !text.contains(word),
+            "the snapshot never holds {word:?} in the clear"
+        );
     }
-    assert!(!bytes.starts_with(b"SQLite format 3\x00"), "the snapshot is no readable database");
-    assert!(Store::sealed(&snapshot), "the snapshot knows itself as sealed");
+    assert!(
+        !bytes.starts_with(b"SQLite format 3\x00"),
+        "the snapshot is no readable database"
+    );
+    assert!(
+        Store::sealed(&snapshot),
+        "the snapshot knows itself as sealed"
+    );
 
     let copy = Store::open(&snapshot, PASSPHRASE).expect("the snapshot opens as a store");
     assert!(copy.integrity_ok().expect("the integrity check runs"));
@@ -115,7 +130,10 @@ fn backups_are_sealed_equivalently() {
     assert_eq!(copy.note_source(id).expect("the source reads"), NOTE);
     drop(copy);
     assert!(
-        matches!(Store::open(&snapshot, OTHER_PASSPHRASE), Err(StoreError::WrongPassphrase)),
+        matches!(
+            Store::open(&snapshot, OTHER_PASSPHRASE),
+            Err(StoreError::WrongPassphrase)
+        ),
         "the wrong passphrase refuses the snapshot like the live store"
     );
 }
@@ -137,18 +155,28 @@ fn a_store_from_before_encryption_is_adopted_and_sealed_in_place() {
         "# harbor lights\n"
     );
     let hits = store.search("harbor", 10, NOW).expect("search runs");
-    assert_eq!(hits.len(), 1, "adopted legacy notes are immediately FTS-indexed");
+    assert_eq!(
+        hits.len(),
+        1,
+        "adopted legacy notes are immediately FTS-indexed"
+    );
     drop(store);
 
     let bytes = file_bytes(&db);
-    assert!(!bytes.starts_with(b"SQLite format 3\x00"), "the adopted store is sealed in place");
+    assert!(
+        !bytes.starts_with(b"SQLite format 3\x00"),
+        "the adopted store is sealed in place"
+    );
     assert!(Store::sealed(&db));
     assert!(
         !String::from_utf8_lossy(&bytes).contains("harbor lights"),
         "no plaintext survived the adoption"
     );
     assert!(
-        matches!(Store::open(&db, OTHER_PASSPHRASE), Err(StoreError::WrongPassphrase)),
+        matches!(
+            Store::open(&db, OTHER_PASSPHRASE),
+            Err(StoreError::WrongPassphrase)
+        ),
         "from here on it is the passphrase's store"
     );
 }
@@ -179,15 +207,34 @@ fn every_save_and_update_lands_sealed_for_the_next_session() {
     let dir = TempDir::new().expect("a fresh temp directory");
     let db = dir.path().join("notes.db");
     let store = Store::open(&db, PASSPHRASE).expect("the store opens");
-    let id = store.save_note("first thought\n", NOW).expect("the note saves");
-    store.update_note(id, "rewritten thought\n", NOW + 1.0).expect("the update writes");
+    let id = store
+        .save_note("first thought\n", NOW)
+        .expect("the note saves");
+    store
+        .update_note(id, "rewritten thought\n", NOW + 1.0)
+        .expect("the update writes");
     drop(store);
 
     let store = Store::open(&db, PASSPHRASE).expect("the passphrase opens the store");
     assert_eq!(store.note_count().expect("the count reads"), 1);
-    assert_eq!(store.note_source(id).expect("the source reads"), "rewritten thought\n");
-    assert!(store.search("first", 10, NOW).expect("search runs").is_empty(), "the old text is gone");
-    assert_eq!(store.search("rewritten", 10, NOW).expect("search runs").len(), 1);
+    assert_eq!(
+        store.note_source(id).expect("the source reads"),
+        "rewritten thought\n"
+    );
+    assert!(
+        store
+            .search("first", 10, NOW)
+            .expect("search runs")
+            .is_empty(),
+        "the old text is gone"
+    );
+    assert_eq!(
+        store
+            .search("rewritten", 10, NOW)
+            .expect("search runs")
+            .len(),
+        1
+    );
 }
 
 /// A database from before encryption: a plaintext SQLite file with the v1
@@ -216,7 +263,9 @@ fn stored_assets_are_sealed_at_rest_and_reopen_verbatim() {
     let marker = b"PLAIN_ASSET_SECRET_BYTES_12345";
     let id = {
         let store = Store::open(&db, PASSPHRASE).expect("open");
-        store.save_asset("image/png", "png", marker, 10.0).expect("save asset")
+        store
+            .save_asset("image/png", "png", marker, 10.0)
+            .expect("save asset")
     };
     let on_disk = std::fs::read(&db).expect("read db");
     assert!(
@@ -224,7 +273,14 @@ fn stored_assets_are_sealed_at_rest_and_reopen_verbatim() {
         "raw asset bytes must not appear in sealed database file"
     );
     let reopened = Store::open(&db, PASSPHRASE).expect("reopen");
-    assert_eq!(reopened.load_asset(&id).expect("load").expect("present").bytes, marker);
+    assert_eq!(
+        reopened
+            .load_asset(&id)
+            .expect("load")
+            .expect("present")
+            .bytes,
+        marker
+    );
 }
 
 #[test]
@@ -236,7 +292,10 @@ fn rekey_changes_passphrase_and_invalidates_old_one() {
     store.rekey(OTHER_PASSPHRASE).expect("rekey");
     drop(store);
 
-    assert!(matches!(Store::open(&db, PASSPHRASE), Err(StoreError::WrongPassphrase)));
+    assert!(matches!(
+        Store::open(&db, PASSPHRASE),
+        Err(StoreError::WrongPassphrase)
+    ));
     let reopened = Store::open(&db, OTHER_PASSPHRASE).expect("open with new passphrase");
     assert_eq!(reopened.note_source(id).expect("read"), NOTE);
 }

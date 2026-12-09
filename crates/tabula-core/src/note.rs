@@ -31,7 +31,10 @@ pub fn split_source(source: &str) -> Source<'_> {
     let stripped = source.strip_prefix('\u{feff}').unwrap_or(source);
     let bom = source.len() - stripped.len();
     let Some(raw) = frontmatter_raw(stripped) else {
-        return Source { frontmatter: None, body: source };
+        return Source {
+            frontmatter: None,
+            body: source,
+        };
     };
     // The block comrak parsed is the source's own prefix; fall back to treating the whole
     // source as body if that ever fails to hold.
@@ -40,8 +43,14 @@ pub fn split_source(source: &str) -> Source<'_> {
         .filter(|block| *block == raw.as_str())
         .map(|_| bom + raw.len());
     match split {
-        Some(end) => Source { frontmatter: Some(&source[..end]), body: &source[end..] },
-        None => Source { frontmatter: None, body: source },
+        Some(end) => Source {
+            frontmatter: Some(&source[..end]),
+            body: &source[end..],
+        },
+        None => Source {
+            frontmatter: None,
+            body: source,
+        },
     }
 }
 
@@ -101,14 +110,17 @@ const SNIPPET_MAX: usize = 120;
 /// written past its title.
 pub fn snippet(source: &str) -> String {
     let split = split_source(source);
-    let titled_in_frontmatter =
-        split.frontmatter.is_some_and(|raw| indexed_keys(raw).0.is_some());
+    let titled_in_frontmatter = split
+        .frontmatter
+        .is_some_and(|raw| indexed_keys(raw).0.is_some());
     let mut lines = split.body.lines().filter(|line| !line.trim().is_empty());
     if !titled_in_frontmatter {
         // The body's first line is the title's own (derive_title reads it there).
         lines.next();
     }
-    let Some(line) = lines.next() else { return String::new() };
+    let Some(line) = lines.next() else {
+        return String::new();
+    };
     let text = line.trim().trim_start_matches('#').trim();
     if text.chars().count() <= SNIPPET_MAX {
         return text.to_string();
@@ -136,7 +148,9 @@ pub fn short_date(unix_seconds: f64) -> String {
     if !unix_seconds.is_finite() {
         return String::new();
     }
-    let days = (unix_seconds / 86_400.0).floor().clamp(-700_000.0, 700_000.0) as i64;
+    let days = (unix_seconds / 86_400.0)
+        .floor()
+        .clamp(-700_000.0, 700_000.0) as i64;
     let [_, month, day] = civil_from_days(days);
     const MONTHS: [&str; 12] = [
         "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
@@ -155,7 +169,15 @@ fn civil_from_days(days: i64) -> [i64; 3] {
     let mp = (5 * doy + 2) / 153;
     let day = doy - (153 * mp + 2) / 5 + 1;
     let month = if mp < 10 { mp + 3 } else { mp - 9 };
-    [if month <= 2 { yoe + era * 400 + 1 } else { yoe + era * 400 }, month, day]
+    [
+        if month <= 2 {
+            yoe + era * 400 + 1
+        } else {
+            yoe + era * 400
+        },
+        month,
+        day,
+    ]
 }
 
 /// Reads the two app-indexed keys out of raw frontmatter text (delimiters included): `title`
@@ -174,7 +196,9 @@ fn indexed_keys(raw: &str) -> (Option<String>, Vec<String>) {
             continue;
         }
         // A list item may itself hold a colon; only a bare `key:` line starts a key.
-        let key_line = trimmed.split_once(':').filter(|(key, _)| !key.starts_with('-'));
+        let key_line = trimmed
+            .split_once(':')
+            .filter(|(key, _)| !key.starts_with('-'));
         if let Some((key, value)) = key_line {
             let value = value.trim();
             match key.trim() {
@@ -218,7 +242,11 @@ fn inline_list(value: &str) -> Vec<String> {
     let Some(inner) = value.strip_prefix('[').and_then(|v| v.strip_suffix(']')) else {
         return Vec::new();
     };
-    inner.split(',').map(strip_scalar).filter(|t| !t.is_empty()).collect()
+    inner
+        .split(',')
+        .map(strip_scalar)
+        .filter(|t| !t.is_empty())
+        .collect()
 }
 
 #[cfg(test)]
@@ -231,9 +259,17 @@ mod tests {
     #[test]
     fn the_short_date_names_the_day_and_month_in_utc() {
         assert_eq!(short_date(0.0), "1 Jan");
-        assert_eq!(short_date(951_782_400.0), "29 Feb", "the year 2000's leap day");
+        assert_eq!(
+            short_date(951_782_400.0),
+            "29 Feb",
+            "the year 2000's leap day"
+        );
         assert_eq!(short_date(1_741_737_600.0), "12 Mar");
-        assert_eq!(short_date(1_741_737_600.0 + 86_399.0), "12 Mar", "a day's last second is still that day");
+        assert_eq!(
+            short_date(1_741_737_600.0 + 86_399.0),
+            "12 Mar",
+            "a day's last second is still that day"
+        );
         assert_eq!(short_date(f64::NAN), "");
         assert_eq!(short_date(f64::INFINITY), "");
     }
@@ -247,7 +283,10 @@ mod tests {
 
         let with_fm = "\u{feff}---\ntitle: bom\ntags: [a, b]\n---\n\nbody\n";
         let s = split_source(with_fm);
-        assert_eq!(s.frontmatter, Some("\u{feff}---\ntitle: bom\ntags: [a, b]\n---\n\n"));
+        assert_eq!(
+            s.frontmatter,
+            Some("\u{feff}---\ntitle: bom\ntags: [a, b]\n---\n\n")
+        );
         assert_eq!(s.body, "body\n");
         assert_eq!(derive_title(with_fm), "bom");
         assert_eq!(frontmatter_tags(with_fm), ["a", "b"]);

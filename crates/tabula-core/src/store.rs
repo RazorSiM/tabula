@@ -34,7 +34,11 @@ pub fn asset_id(bytes: &[u8], ext: &str) -> String {
         .filter(|c| c.is_ascii_alphanumeric())
         .map(|c| c.to_ascii_lowercase())
         .collect();
-    let clean_ext = if clean_ext.is_empty() { "bin".to_owned() } else { clean_ext };
+    let clean_ext = if clean_ext.is_empty() {
+        "bin".to_owned()
+    } else {
+        clean_ext
+    };
     format!("{hex}.{clean_ext}")
 }
 
@@ -210,7 +214,12 @@ impl Store {
     pub fn ephemeral() -> Result<Store> {
         let conn = Connection::open_in_memory()?;
         conn.execute_batch(SCHEMA)?;
-        Ok(Store { conn, path: None, seal: None, _lock: None })
+        Ok(Store {
+            conn,
+            path: None,
+            seal: None,
+            _lock: None,
+        })
     }
 
     /// Whether the store at `path` is sealed — the launch's one question before
@@ -283,14 +292,17 @@ impl Store {
     pub fn note_source(&self, id: NoteId) -> Result<String> {
         Ok(self
             .conn
-            .query_row("SELECT source FROM notes WHERE id = ?1", [id], |row| row.get(0))?)
+            .query_row("SELECT source FROM notes WHERE id = ?1", [id], |row| {
+                row.get(0)
+            })?)
     }
 
     /// How many notes the store holds.
     pub fn note_count(&self) -> Result<u64> {
         Ok(self
             .conn
-            .query_row("SELECT COUNT(*) FROM notes", [], |row| row.get::<_, i64>(0))? as u64)
+            .query_row("SELECT COUNT(*) FROM notes", [], |row| row.get::<_, i64>(0))?
+            as u64)
     }
 
     /// Saves a binary asset (image) inside the sealed SQLite database, deduplicated by content
@@ -314,7 +326,13 @@ impl Store {
             .query_row(
                 "SELECT id, mime, bytes FROM assets WHERE id = ?1",
                 params![id],
-                |row| Ok(Asset { id: row.get(0)?, mime: row.get(1)?, bytes: row.get(2)? }),
+                |row| {
+                    Ok(Asset {
+                        id: row.get(0)?,
+                        mime: row.get(1)?,
+                        bytes: row.get(2)?,
+                    })
+                },
             )
             .optional()?;
         Ok(asset)
@@ -322,7 +340,9 @@ impl Store {
 
     /// Lists all stored asset ids in insertion order.
     pub fn list_asset_ids(&self) -> Result<Vec<String>> {
-        let mut stmt = self.conn.prepare("SELECT id FROM assets ORDER BY created_at ASC, id ASC")?;
+        let mut stmt = self
+            .conn
+            .prepare("SELECT id FROM assets ORDER BY created_at ASC, id ASC")?;
         let rows = stmt.query_map([], |row| row.get(0))?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
@@ -376,7 +396,9 @@ impl Store {
     /// and writes any stored assets into `dir/assets/`.
     pub fn export_all_to_dir(&self, dir: &Path) -> Result<usize> {
         std::fs::create_dir_all(dir)?;
-        let mut stmt = self.conn.prepare("SELECT source FROM notes ORDER BY id ASC")?;
+        let mut stmt = self
+            .conn
+            .prepare("SELECT source FROM notes ORDER BY id ASC")?;
         let sources = stmt.query_map([], |row| row.get::<_, String>(0))?;
         let mut used_names = HashSet::new();
         let mut count = 0usize;
@@ -387,7 +409,9 @@ impl Store {
             crate::file_mode::save_source(&dir.join(name), &source)?;
             count += 1;
         }
-        let mut asset_stmt = self.conn.prepare("SELECT id, bytes FROM assets ORDER BY created_at ASC, id ASC")?;
+        let mut asset_stmt = self
+            .conn
+            .prepare("SELECT id, bytes FROM assets ORDER BY created_at ASC, id ASC")?;
         let asset_rows = asset_stmt.query_map([], |row| {
             Ok((row.get::<_, String>(0)?, row.get::<_, Vec<u8>>(1)?))
         })?;
@@ -414,7 +438,10 @@ impl Store {
                     let entry = entry?;
                     let ep = entry.path();
                     if ep.is_file()
-                        && ep.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("md"))
+                        && ep
+                            .extension()
+                            .and_then(|e| e.to_str())
+                            .is_some_and(|e| e.eq_ignore_ascii_case("md"))
                     {
                         dir_files.push(ep);
                     }
@@ -455,7 +482,11 @@ impl Store {
         Ok(self
             .ranked_notes(query, limit, now)?
             .into_iter()
-            .map(|r| SearchHit { id: r.id, title: r.title, score: r.score })
+            .map(|r| SearchHit {
+                id: r.id,
+                title: r.title,
+                score: r.score,
+            })
             .collect())
     }
 
@@ -463,9 +494,9 @@ impl Store {
     /// recently updated first. An update moves its Note to the top, as an edited note is the
     /// most recent one again.
     pub fn list_notes(&self) -> Result<Vec<ListedNote>> {
-        let mut stmt = self
-            .conn
-            .prepare("SELECT id, title, tags, updated_at, source FROM notes ORDER BY updated_at DESC")?;
+        let mut stmt = self.conn.prepare(
+            "SELECT id, title, tags, updated_at, source FROM notes ORDER BY updated_at DESC",
+        )?;
         let rows = stmt.query_map([], listed_note)?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
@@ -502,14 +533,17 @@ impl Store {
     /// name is an error, never an overwrite: a backup never destroys what it may have been
     /// made from.
     pub fn backup(&self, now: f64) -> Result<PathBuf> {
-        let file = self
-            .path()
-            .ok_or(Error::NoFile)?
-            .to_owned();
+        let file = self.path().ok_or(Error::NoFile)?.to_owned();
         let sealed = self.seal.as_ref().ok_or(Error::NoFile)?;
-        let dir = file.parent().unwrap_or_else(|| Path::new("")).join(BACKUPS_DIR);
+        let dir = file
+            .parent()
+            .unwrap_or_else(|| Path::new(""))
+            .join(BACKUPS_DIR);
         std::fs::create_dir_all(&dir)?;
-        let stem = file.file_stem().and_then(std::ffi::OsStr::to_str).unwrap_or("notes");
+        let stem = file
+            .file_stem()
+            .and_then(std::ffi::OsStr::to_str)
+            .unwrap_or("notes");
         let snapshot = dir.join(format!("{stem}-backup-{}.db", (now * 1000.0) as i64));
         let mut out = match std::fs::OpenOptions::new()
             .write(true)
@@ -618,12 +652,16 @@ fn acquire_store_lock(path: &Path) -> Result<std::fs::File> {
                 None => canon,
             }
         } else if path.is_relative() {
-            std::env::current_dir().map(|cwd| cwd.join(path)).unwrap_or_else(|_| path.to_path_buf())
+            std::env::current_dir()
+                .map(|cwd| cwd.join(path))
+                .unwrap_or_else(|_| path.to_path_buf())
         } else {
             path.to_path_buf()
         }
     } else if path.is_relative() {
-        std::env::current_dir().map(|cwd| cwd.join(path)).unwrap_or_else(|_| path.to_path_buf())
+        std::env::current_dir()
+            .map(|cwd| cwd.join(path))
+            .unwrap_or_else(|_| path.to_path_buf())
     } else {
         path.to_path_buf()
     };

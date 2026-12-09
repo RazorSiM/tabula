@@ -12,7 +12,9 @@ use comrak::nodes::{AstNode, ListType, NodeList, NodeTable, NodeValue, TableAlig
 use comrak::{Arena, Options as ParseOptions};
 use typst::diag::{FileError, FileResult, SourceDiagnostic};
 use typst::foundations::{Bytes, Datetime, Duration};
-use typst::syntax::{FileId, RootedPath, Source, VirtualPath, VirtualRoot, is_id_continue, is_id_start};
+use typst::syntax::{
+    FileId, RootedPath, Source, VirtualPath, VirtualRoot, is_id_continue, is_id_start,
+};
 use typst::text::{Font, FontBook, FontFlags};
 use typst::utils::LazyHash;
 use typst::{Library, LibraryExt, World, WorldExt};
@@ -75,7 +77,9 @@ pub fn compile_with_assets(
         .filter_map(|bytes| Font::new(Bytes::new(*bytes), 0))
         .collect();
     if faces.is_empty() {
-        return Err(CompileError("the export has no font to typeset with".to_owned()));
+        return Err(CompileError(
+            "the export has no font to typeset with".to_owned(),
+        ));
     }
 
     let prose = faces[0].info().family.clone();
@@ -126,7 +130,10 @@ fn describe_all(world: &NoteWorld, diagnostics: &[SourceDiagnostic]) -> String {
     diagnostics
         .iter()
         .map(|diagnostic| match world.range(diagnostic.span) {
-            Some(range) => format!("{} (bytes {}–{})", diagnostic.message, range.start, range.end),
+            Some(range) => format!(
+                "{} (bytes {}–{})",
+                diagnostic.message, range.start, range.end
+            ),
             None => diagnostic.message.to_string(),
         })
         .collect::<Vec<_>>()
@@ -298,7 +305,11 @@ fn write_list<'a>(
 ) {
     let marker = |out: &mut String| {
         out.push_str(&" ".repeat(indent));
-        out.push_str(if meta.list_type == ListType::Ordered { "+ " } else { "- " });
+        out.push_str(if meta.list_type == ListType::Ordered {
+            "+ "
+        } else {
+            "- "
+        });
     };
     let ordered = meta.list_type == ListType::Ordered;
     if ordered && meta.start != 1 {
@@ -573,23 +584,46 @@ fn main() {}
 [the tide](https://example.com/tide)
 ";
         let typst = typst_source(source);
-        assert!(typst.starts_with("#set document(title: \"harbor lights\")\n"), "the derived title names the document");
-        assert!(typst.contains("= harbor lights\n"), "a heading converts");
-        assert!(typst.contains("\nships after dark keep their own weather\\.\n"), "a paragraph converts, its punctuation escaped");
-        assert!(typst.contains("\n- chart the pier\n- warm the lantern\n"), "a plain list converts");
         assert!(
-            typst.contains("- #box(square(size: 0.65em, stroke: 0.5pt, radius: 1.5pt)) chart the pier\n"),
+            typst.starts_with("#set document(title: \"harbor lights\")\n"),
+            "the derived title names the document"
+        );
+        assert!(typst.contains("= harbor lights\n"), "a heading converts");
+        assert!(
+            typst.contains("\nships after dark keep their own weather\\.\n"),
+            "a paragraph converts, its punctuation escaped"
+        );
+        assert!(
+            typst.contains("\n- chart the pier\n- warm the lantern\n"),
+            "a plain list converts"
+        );
+        assert!(
+            typst.contains(
+                "- #box(square(size: 0.65em, stroke: 0.5pt, radius: 1.5pt)) chart the pier\n"
+            ),
             "an unchecked task draws a hollow square"
         );
         assert!(
             typst.contains("- #box(square(size: 0.65em, stroke: 0.5pt, radius: 1.5pt, fill: luma(20))) warm the lantern\n"),
             "a checked task draws a filled square"
         );
-        assert!(typst.contains("#table(\n  columns: 2,\n  align: (left, center),"), "the table converts with its column alignments");
-        assert!(typst.contains("table.header([port], [notes])"), "the header row carries the table's weight");
+        assert!(
+            typst.contains("#table(\n  columns: 2,\n  align: (left, center),"),
+            "the table converts with its column alignments"
+        );
+        assert!(
+            typst.contains("table.header([port], [notes])"),
+            "the header row carries the table's weight"
+        );
         assert!(typst.contains("[pier], [fog]"), "the body cells convert");
-        assert!(typst.contains("```\nfn main() {}\n```\n"), "a fenced code block converts");
-        assert!(typst.contains("#link(\"https://example.com/tide\")[the tide]"), "a link converts with its text");
+        assert!(
+            typst.contains("```\nfn main() {}\n```\n"),
+            "a fenced code block converts"
+        );
+        assert!(
+            typst.contains("#link(\"https://example.com/tide\")[the tide]"),
+            "a link converts with its text"
+        );
     }
 
     /// The note's own markup characters arrive as text, never as the PDF's markup: a
@@ -599,8 +633,14 @@ fn main() {}
     #[test]
     fn the_notes_own_markup_arrives_as_text() {
         let typst = typst_source("a #set text(size: 100pt) *lie*\n");
-        assert!(typst.contains("\\#set text\\(size\\: 100pt\\)"), "the markup-shaped characters are escaped");
-        assert!(typst.contains("_lie_"), "what comrak read as emphasis converts as emphasis");
+        assert!(
+            typst.contains("\\#set text\\(size\\: 100pt\\)"),
+            "the markup-shaped characters are escaped"
+        );
+        assert!(
+            typst.contains("_lie_"),
+            "what comrak read as emphasis converts as emphasis"
+        );
         assert!(
             compile("a #set text(size: 100pt) *lie*\n", &[SERIF]).is_ok(),
             "the escaped source compiles — it was only ever text"
@@ -613,7 +653,10 @@ fn main() {}
         let source = "---\ntitle: harbor lights\nauthor: raz\n---\n\nships after dark.\n";
         let typst = typst_source(source);
         assert!(typst.contains("#set document(title: \"harbor lights\")"));
-        assert!(!typst.contains("author"), "no other frontmatter key leaks into the PDF");
+        assert!(
+            !typst.contains("author"),
+            "no other frontmatter key leaks into the PDF"
+        );
         assert!(typst.contains("ships after dark\\."));
     }
 
@@ -622,7 +665,10 @@ fn main() {}
     #[test]
     fn fences_outlive_the_backticks_their_own_code_holds() {
         let typst = typst_source("````\n```\n````\n");
-        assert!(typst.contains("````\n```\n````\n"), "the block's fence outlives the code's run");
+        assert!(
+            typst.contains("````\n```\n````\n"),
+            "the block's fence outlives the code's run"
+        );
         let inline_src = "a ``code with `tick`` b\n";
         let typst = typst_source(inline_src);
         assert!(
@@ -639,14 +685,20 @@ fn main() {}
     #[test]
     fn an_ordered_list_keeps_its_start() {
         let typst = typst_source("3. three\n4. four\n");
-        assert!(typst.contains("#[\n#set enum(start: 3)\n+ three\n+ four\n#set enum(start: 1)\n]\n"), "the enum carries its start and only its start");
+        assert!(
+            typst.contains("#[\n#set enum(start: 3)\n+ three\n+ four\n#set enum(start: 1)\n]\n"),
+            "the enum carries its start and only its start"
+        );
     }
 
     /// A nested list stays nested in the PDF, indented under the item that holds it.
     #[test]
     fn a_nested_list_stays_nested() {
         let typst = typst_source("- pier\n  - lanterns\n- quay\n");
-        assert!(typst.contains("\n- pier\n  - lanterns\n- quay\n"), "the nested list indents under its item");
+        assert!(
+            typst.contains("\n- pier\n  - lanterns\n- quay\n"),
+            "the nested list indents under its item"
+        );
     }
 
     /// A note with nothing in it compiles to a PDF all the same — a blank page, real bytes.

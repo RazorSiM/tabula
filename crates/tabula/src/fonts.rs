@@ -4,16 +4,13 @@ use std::borrow::Cow;
 
 use gpui::App;
 
-pub const SOURCE_SERIF_REGULAR: &[u8] =
-    include_bytes!("../assets/fonts/SourceSerif4-Regular.ttf");
-pub const SOURCE_SERIF_ITALIC: &[u8] =
-    include_bytes!("../assets/fonts/SourceSerif4-Italic.ttf");
+pub const SOURCE_SERIF_REGULAR: &[u8] = include_bytes!("../assets/fonts/SourceSerif4-Regular.ttf");
+pub const SOURCE_SERIF_ITALIC: &[u8] = include_bytes!("../assets/fonts/SourceSerif4-Italic.ttf");
 pub const SOURCE_SERIF_SEMIBOLD: &[u8] =
     include_bytes!("../assets/fonts/SourceSerif4-SemiBold.ttf");
 pub const JETBRAINS_MONO_REGULAR: &[u8] =
     include_bytes!("../assets/fonts/JetBrainsMono-Regular.ttf");
-pub const JETBRAINS_MONO_MEDIUM: &[u8] =
-    include_bytes!("../assets/fonts/JetBrainsMono-Medium.ttf");
+pub const JETBRAINS_MONO_MEDIUM: &[u8] = include_bytes!("../assets/fonts/JetBrainsMono-Medium.ttf");
 
 /// All embedded TTF slices for `tabula_core::pdf::compile`.
 pub const EMBEDDED_FONTS: &[&[u8]] = &[

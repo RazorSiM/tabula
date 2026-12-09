@@ -15,9 +15,9 @@ use comrak::nodes::NodeValue;
 use comrak::{Arena, Options as ComrakOptions};
 use gpui::{
     App, ClipboardEntry, ClipboardItem, Context, CursorStyle, EntityInputHandler, FocusHandle,
-    Focusable, ImageFormat, KeyBinding, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, PathPromptOptions, Pixels, Point, ScrollDelta, ScrollEvent, SharedString, Task,
-    UTF16Selection, Window, actions, div, point, prelude::*, px,
+    Focusable, ImageFormat, KeyBinding, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    PathPromptOptions, Pixels, Point, ScrollDelta, ScrollEvent, SharedString, Task, UTF16Selection,
+    Window, actions, div, point, prelude::*, px,
 };
 
 use crate::config;
@@ -49,7 +49,10 @@ pub const KEYMAP: &[(&str, &str)] = &[
     ("Ctrl+← / Ctrl+→", "move word by word (Alt+B / Alt+F)"),
     ("Ctrl+↑ / Ctrl+↓", "jump block by block"),
     ("Ctrl+Home / End", "jump to start or end of note"),
-    ("Ctrl+W / Ctrl+K / Ctrl+U", "delete word / kill to line end or start"),
+    (
+        "Ctrl+W / Ctrl+K / Ctrl+U",
+        "delete word / kill to line end or start",
+    ),
     ("Ctrl+S", "save the note now"),
     ("Ctrl+Z / Ctrl+Y", "undo / redo the last edit"),
     ("Ctrl+/ / F1", "toggle this keymap"),
@@ -82,7 +85,9 @@ pub(crate) fn now_secs() -> f64 {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum BufferMode {
     File(PathBuf),
-    Store { note_id: Option<tabula_core::NoteId> },
+    Store {
+        note_id: Option<tabula_core::NoteId>,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -979,12 +984,7 @@ impl Editor {
         }
     }
 
-    fn kill_to_line_end(
-        &mut self,
-        _: &KillToLineEnd,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn kill_to_line_end(&mut self, _: &KillToLineEnd, window: &mut Window, cx: &mut Context<Self>) {
         if self.is_modal_active() {
             return;
         }
@@ -1177,7 +1177,8 @@ impl Editor {
         }
         if let Overlay::AllNotes(a) = &mut self.overlay {
             if !extend && !a.rows.is_empty() {
-                let page = overlays::all_notes_visible_rows(self.last_window_height, self.font_scale);
+                let page =
+                    overlays::all_notes_visible_rows(self.last_window_height, self.font_scale);
                 if down {
                     a.selected = (a.selected + page).min(a.rows.len() - 1);
                 } else {
@@ -1247,7 +1248,11 @@ impl Editor {
         }
         let initial_query = if self.model.has_selection() {
             let sel = self.model.selected_text();
-            if sel.contains('\n') { String::new() } else { sel }
+            if sel.contains('\n') {
+                String::new()
+            } else {
+                sel
+            }
         } else {
             String::new()
         };
@@ -1540,7 +1545,10 @@ impl Editor {
             return;
         }
         if matches!(self.buffer, BufferMode::Store { .. }) && self.store.is_none() {
-            self.status_echo = Some(("locked".to_owned(), "unlock store before adding images".to_owned()));
+            self.status_echo = Some((
+                "locked".to_owned(),
+                "unlock store before adding images".to_owned(),
+            ));
             cx.notify();
             return;
         }
@@ -1670,15 +1678,18 @@ impl Editor {
             }
             BufferMode::Store { .. } => {
                 let Some(store) = &mut self.store else {
-                    self.status_echo =
-                        Some(("locked".to_owned(), "unlock store before adding images".to_owned()));
+                    self.status_echo = Some((
+                        "locked".to_owned(),
+                        "unlock store before adding images".to_owned(),
+                    ));
                     cx.notify();
                     return;
                 };
                 match store.save_asset(format.mime_type(), format.extension(), &bytes, now_secs()) {
                     Ok(id) => (format!("{}{}", tabula_core::ASSET_URI_PREFIX, id), id),
                     Err(err) => {
-                        self.status_echo = Some(("image".to_owned(), format!("save failed · {err}")));
+                        self.status_echo =
+                            Some(("image".to_owned(), format!("save failed · {err}")));
                         cx.notify();
                         return;
                     }
@@ -1691,7 +1702,10 @@ impl Editor {
 
         let clean_alt = alt.replace(['[', ']', '\n', '\r'], " ").trim().to_owned();
         let caret = self.model.caret.min(self.model.source.len());
-        let line_start = self.model.source[..caret].rfind('\n').map(|i| i + 1).unwrap_or(0);
+        let line_start = self.model.source[..caret]
+            .rfind('\n')
+            .map(|i| i + 1)
+            .unwrap_or(0);
         let prefix = if !self.model.source[line_start..caret].trim().is_empty() {
             "\n\n"
         } else if line_start > 0 && !self.model.source[..line_start].ends_with("\n\n") {
@@ -2549,11 +2563,7 @@ impl Editor {
         cx.notify();
     }
 
-    pub(crate) fn after_selection_change(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    pub(crate) fn after_selection_change(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.reveal_caret = true;
         self.reset_caret_blink(cx);
         window.notify_text_selection_changed(&self.focus_handle);
@@ -2652,7 +2662,8 @@ impl Editor {
             ScrollDelta::Lines(delta) => delta.y * line,
         };
         if let Overlay::AllNotes(a) = &mut self.overlay {
-            let visible = overlays::all_notes_visible_rows(self.last_window_height, self.font_scale);
+            let visible =
+                overlays::all_notes_visible_rows(self.last_window_height, self.font_scale);
             let max_offset = a.rows.len().saturating_sub(visible);
             let rows_delta = (-dy.as_f32() / 36.0).round() as isize;
             let step = if rows_delta != 0 {
@@ -2888,11 +2899,7 @@ fn resolve_local_image_path(url: &str, note_path: Option<&Path>) -> PathBuf {
     p
 }
 
-fn decode_render_image(
-    format: ImageFormat,
-    bytes: Vec<u8>,
-    cx: &App,
-) -> CachedImage {
+fn decode_render_image(format: ImageFormat, bytes: Vec<u8>, cx: &App) -> CachedImage {
     let img = gpui::Image::from_bytes(format, bytes);
     match img.to_image_data(cx.svg_renderer()) {
         Ok(render_image) => {
@@ -3131,16 +3138,18 @@ impl gpui::Render for Editor {
         }
 
         root = root
-            .on_drop(cx.listener(|this, paths: &gpui::ExternalPaths, _window, cx| {
-                if this.lock.is_some() {
-                    return;
-                }
-                for path in &paths.0 {
-                    if is_image_extension(path) && path.is_file() {
-                        this.insert_image_file(path, cx);
+            .on_drop(
+                cx.listener(|this, paths: &gpui::ExternalPaths, _window, cx| {
+                    if this.lock.is_some() {
+                        return;
                     }
-                }
-            }))
+                    for path in &paths.0 {
+                        if is_image_extension(path) && path.is_file() {
+                            this.insert_image_file(path, cx);
+                        }
+                    }
+                }),
+            )
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
@@ -3603,8 +3612,12 @@ mod tests {
         let dir = TempDir::new().unwrap();
         let db = dir.path().join("notes.db");
         let store = tabula_core::Store::open(&db, "pw").unwrap();
-        let _id1 = store.save_note("# Harbor lights\n\nBoats in the fog.", 100.0).unwrap();
-        let id2 = store.save_note("# Mountain trail\n\nPine trees.", 200.0).unwrap();
+        let _id1 = store
+            .save_note("# Harbor lights\n\nBoats in the fog.", 100.0)
+            .unwrap();
+        let id2 = store
+            .save_note("# Mountain trail\n\nPine trees.", 200.0)
+            .unwrap();
         drop(store);
 
         cx.update(Editor::bind_keys);
@@ -3736,7 +3749,8 @@ mod tests {
             assert!((e.glass_opacity - (config::DEFAULT_GLASS_OPACITY - 0.05)).abs() < 0.01);
         });
         assert!(
-            (config::load_config(&cfg).glass_opacity - (config::DEFAULT_GLASS_OPACITY - 0.05)).abs()
+            (config::load_config(&cfg).glass_opacity - (config::DEFAULT_GLASS_OPACITY - 0.05))
+                .abs()
                 < 0.01
         );
         cx.simulate_keystrokes("ctrl-]");
@@ -3808,7 +3822,8 @@ mod tests {
 
         cx.simulate_input("!");
         editor.read_with(cx, |e, _| assert!(e.dirty));
-        cx.executor().advance_clock(AUTOSAVE_DEBOUNCE + Duration::from_millis(50));
+        cx.executor()
+            .advance_clock(AUTOSAVE_DEBOUNCE + Duration::from_millis(50));
         cx.run_until_parked();
 
         editor.read_with(cx, |e, _| assert!(!e.dirty));
@@ -3873,7 +3888,8 @@ mod tests {
         cx.update(|window, cx| window.draw(cx).clear(cx));
 
         editor.read_with(cx, |e, _| assert!(e.caret_visible));
-        cx.executor().advance_clock(CARET_BLINK_INTERVAL + Duration::from_millis(10));
+        cx.executor()
+            .advance_clock(CARET_BLINK_INTERVAL + Duration::from_millis(10));
         cx.run_until_parked();
         editor.read_with(cx, |e, _| assert!(!e.caret_visible));
 
@@ -3987,7 +4003,10 @@ mod tests {
                 Some("in place")
             );
         });
-        assert_eq!(std::fs::read_to_string(&file).unwrap(), format!("{source}!"));
+        assert_eq!(
+            std::fs::read_to_string(&file).unwrap(),
+            format!("{source}!")
+        );
 
         let pdf_dest = dir.path().join("out.pdf");
         editor.update(cx, |e, _| {
@@ -4270,7 +4289,9 @@ mod tests {
         cx.update(|window, cx| window.draw(cx).clear(cx));
 
         let beta_pt = editor.read_with(cx, |e, _| {
-            e.point_for_offset(source.find("beta").unwrap() + 1).unwrap() + point(px(0.), px(2.))
+            e.point_for_offset(source.find("beta").unwrap() + 1)
+                .unwrap()
+                + point(px(0.), px(2.))
         });
         cx.simulate_event(MouseDownEvent {
             button: MouseButton::Left,
@@ -4377,7 +4398,9 @@ mod tests {
         let db = dir.path().join("notes.db");
         let store = tabula_core::Store::open(&db, "pw").unwrap();
         for i in 0..30 {
-            store.save_note(&format!("# Note {i:02}\n\nBody"), 100.0 + i as f64).unwrap();
+            store
+                .save_note(&format!("# Note {i:02}\n\nBody"), 100.0 + i as f64)
+                .unwrap();
         }
         drop(store);
 
@@ -4400,7 +4423,10 @@ mod tests {
                 panic!("all notes expected");
             };
             assert_eq!(a.selected, 15);
-            assert!(a.scroll_offset > 0, "scroll_offset must advance with selection");
+            assert!(
+                a.scroll_offset > 0,
+                "scroll_offset must advance with selection"
+            );
         });
     }
 }
