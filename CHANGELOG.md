@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.2](https://github.com/RazorSiM/tabula/compare/v0.1.1...v0.1.2) - 2026-12-09
+
+### Added
+
+- fold a heading's section (Ctrl+., gutter ▾/▸, › toggle folding) ([#4](https://github.com/RazorSiM/tabula/pull/4))
+
+### Other
+
+- Add Rust quality checks, tune dev debug info, and include the Markdown benchmark ([#2](https://github.com/RazorSiM/tabula/pull/2))
+
 ## [0.1.1](https://github.com/RazorSiM/tabula/compare/v0.1.0...v0.1.1) - 2026-12-07
 
 ### Added
