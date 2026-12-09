@@ -6599,7 +6599,7 @@ dependencies = [
 
 [[package]]
 name = "tabula"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "comrak",
  "gpui-pre",
@@ -6613,7 +6613,7 @@ dependencies = [
 
 [[package]]
 name = "tabula-core"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "argon2",
  "chacha20poly1305",
