@@ -9,3 +9,6 @@ license = "MIT"
 
 [workspace.dependencies]
 tempfile = "3"
+
+[profile.dev]
+debug = "line-tables-only"
