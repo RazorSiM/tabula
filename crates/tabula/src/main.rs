@@ -20,6 +20,11 @@ use gpui_platform::application;
 use tabula::editor::Editor;
 
 fn main() {
+    let mut raw_args = std::env::args().skip(1);
+    if raw_args.next().as_deref() == Some("ctl") {
+        exit(tabula::ctl::run(raw_args));
+    }
+
     // File mode: a single path argument is the document, byte-verbatim.
     let mut args = std::env::args_os().skip(1);
     let file_arg = match (args.next(), args.next()) {
@@ -55,6 +60,22 @@ fn main() {
             WindowBackgroundAppearance::Opaque
         };
 
+        let ipc_started = if file_arg.is_none() && cfg.ipc {
+            match tabula::ipc::IpcServer::start(tabula_core::ipc::default_socket_path()) {
+                Ok(started) => Some(started),
+                Err(err) => {
+                    eprintln!("tabula: ipc disabled ({err})");
+                    None
+                }
+            }
+        } else {
+            None
+        };
+        let (ipc_server, ipc_events, ipc_rx) = match ipc_started {
+            Some((srv, bus, rx)) => (Some(std::sync::Arc::new(srv)), Some(bus), Some(rx)),
+            None => (None, None, None),
+        };
+
         let bounds = Bounds::centered(None, size(px(1440.), px(1080.)), cx);
         let window = cx
             .open_window(
@@ -71,18 +92,52 @@ fn main() {
                     ..Default::default()
                 },
                 move |window, cx| {
+                    let srv_close = ipc_server.clone();
                     let editor = cx.new(|cx| {
-                        Editor::open_app_with_config(file_arg, store_path, cfg, config_path, cx)
+                        let mut ed = Editor::open_app_with_config(
+                            file_arg,
+                            store_path,
+                            cfg,
+                            config_path,
+                            cx,
+                        );
+                        ed.ipc_events = ipc_events;
+                        ed.ipc_server = ipc_server;
+                        ed
                     });
                     let weak = editor.downgrade();
                     window.on_window_should_close(cx, move |_, cx| {
                         let _ = weak.update(cx, |e, _| e.flush_and_gc());
+                        if let Some(srv) = &srv_close {
+                            srv.shutdown_and_cleanup();
+                        }
                         true
                     });
                     editor
                 },
             )
             .expect("failed to open window");
+
+        if let Some(rx) = ipc_rx {
+            let win_handle = window;
+            cx.spawn(async move |cx| {
+                while let Ok(pending) = rx.recv().await {
+                    let resp = win_handle
+                        .update(cx, |editor, window, cx| {
+                            tabula::ipc::dispatch_request(editor, window, cx, pending.req)
+                        })
+                        .unwrap_or_else(|err| {
+                            tabula_core::ipc::Response::err(
+                                0,
+                                tabula_core::ipc::ErrorCode::Internal,
+                                err.to_string(),
+                            )
+                        });
+                    let _ = pending.reply.send(resp);
+                }
+            })
+            .detach();
+        }
 
         window
             .update(cx, |editor, window, cx| {

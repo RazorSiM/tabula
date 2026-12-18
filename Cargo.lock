@@ -6601,9 +6601,16 @@ dependencies = [
 name = "tabula"
 version = "0.1.1"
 dependencies = [
+ "async-channel",
+ "clap",
  "comrak",
+ "futures-lite",
  "gpui-pre",
  "gpui-pre-platform",
+ "oo7",
+ "serde",
+ "serde_json",
+ "smol",
  "syntect",
  "tabula-core",
  "tempfile",
@@ -6618,8 +6625,11 @@ dependencies = [
  "argon2",
  "chacha20poly1305",
  "comrak",
+ "libc",
  "pdf-extract",
  "rusqlite",
+ "serde",
+ "serde_json",
  "sha2",
  "tempfile",
  "typst",

@@ -17,8 +17,11 @@
 //! - [`syntax`] — authored fence colors (the canvas's `--color-syn-*` roles).
 
 pub mod config;
+pub mod ctl;
 pub mod editor;
 pub mod fonts;
+pub mod ipc;
+pub mod keyring;
 pub mod model;
 pub mod noctalia;
 pub mod note_element;

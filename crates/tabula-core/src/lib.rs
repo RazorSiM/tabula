@@ -3,6 +3,7 @@
 pub mod blocks;
 pub mod export;
 pub mod file_mode;
+pub mod ipc;
 pub mod note;
 pub mod pdf;
 mod seal;

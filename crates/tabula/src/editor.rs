@@ -307,6 +307,10 @@ pub struct Editor {
     pub noctalia: Option<crate::noctalia::NoctaliaPalette>,
     pub font_scale: f32,
     pub config_path: Option<PathBuf>,
+    pub keyring_enabled: bool,
+    pub ipc_enabled: bool,
+    pub ipc_events: Option<crate::ipc::IpcEventBus>,
+    pub ipc_server: Option<std::sync::Arc<crate::ipc::IpcServer>>,
     pub overlay: Overlay,
     pub outline_open: bool,
     pub status_echo: Option<(String, String)>,
@@ -355,6 +359,10 @@ impl Editor {
             noctalia,
             font_scale: cfg.font_scale,
             config_path,
+            keyring_enabled: cfg.keyring,
+            ipc_enabled: cfg.ipc,
+            ipc_events: None,
+            ipc_server: None,
             overlay: Overlay::None,
             outline_open: false,
             status_echo: None,
@@ -387,6 +395,8 @@ impl Editor {
         };
         let cfg = config::AppConfig {
             theme,
+            keyring: false,
+            ipc: false,
             ..config::AppConfig::default()
         };
         let mut editor = Self::build(
@@ -434,24 +444,54 @@ impl Editor {
         cx: &mut Context<Self>,
     ) -> Self {
         let noctalia = crate::noctalia::load_noctalia();
-        let (source, buffer, lock) = match file_arg {
-            Some((source, path)) => (source, BufferMode::File(path), None),
+        let (source, buffer, mut store, lock, mut status_echo) = match file_arg {
+            Some((source, path)) => (source, BufferMode::File(path), None, None, None),
             None => {
-                let choosing = !store_path
+                let sealed = store_path
                     .as_deref()
                     .is_some_and(tabula_core::Store::sealed);
-                (
-                    String::new(),
-                    BufferMode::Store { note_id: None },
+                let mut unlocked_store = None;
+                let mut lock_refused = None;
+                let mut keyring_echo = None;
+                if sealed
+                    && cfg.keyring
+                    && let Some(path) = store_path.as_deref()
+                    && let Some(passphrase) = crate::keyring::load_passphrase(path)
+                {
+                    match tabula_core::Store::open(path, &passphrase) {
+                        Ok(s) => unlocked_store = Some(s),
+                        Err(tabula_core::StoreError::WrongPassphrase) => {
+                            lock_refused = Some(LockRefusal::Wrong);
+                            keyring_echo = Some((
+                                "keyring".to_owned(),
+                                "stored passphrase no longer matches".to_owned(),
+                            ));
+                        }
+                        Err(tabula_core::StoreError::Locked) => {
+                            lock_refused = Some(LockRefusal::Locked);
+                        }
+                        Err(_) => {}
+                    }
+                }
+                let lock = if unlocked_store.is_some() {
+                    None
+                } else {
                     Some(LockPrompt {
-                        choosing,
+                        choosing: !sealed,
                         rekey: false,
                         first: String::new(),
                         again: None,
-                        refused: None,
+                        refused: lock_refused,
                         cancellable: false,
                         then: PendingSurface::FocusMode,
-                    }),
+                    })
+                };
+                (
+                    String::new(),
+                    BufferMode::Store { note_id: None },
+                    unlocked_store,
+                    lock,
+                    keyring_echo,
                 )
             }
         };
@@ -459,17 +499,35 @@ impl Editor {
             source,
             buffer,
             store_path,
-            None,
+            store.take(),
             lock,
             cfg,
             noctalia,
             config_path,
             cx,
         );
+        editor.status_echo = status_echo.take();
         editor.sync_images(cx);
         editor.reset_caret_blink(cx);
         editor.start_noctalia_watcher(cx);
         editor
+    }
+
+    pub(crate) fn emit_ipc_event(&self, event: &str, data: serde_json::Value) {
+        if let Some(bus) = &self.ipc_events {
+            bus.emit(event, data);
+        }
+    }
+
+    pub(crate) fn emit_appearance_changed(&self) {
+        self.emit_ipc_event(
+            "ui.appearance_changed",
+            serde_json::json!({
+                "theme": self.theme.name(),
+                "glass": self.glass,
+                "glass_opacity": self.glass_opacity,
+            }),
+        );
     }
 
     pub fn active_roles(&self) -> Roles {
@@ -529,7 +587,7 @@ impl Editor {
         }
     }
 
-    fn derive_title(model: &EditorModel) -> SharedString {
+    pub(crate) fn derive_title(model: &EditorModel) -> SharedString {
         let title = tabula_core::derive_title(&model.source);
         if title.is_empty() {
             "untitled".into()
@@ -597,7 +655,7 @@ impl Editor {
         cx.notify();
     }
 
-    fn load_buffer(
+    pub(crate) fn load_buffer(
         &mut self,
         source: String,
         buffer: BufferMode,
@@ -620,6 +678,12 @@ impl Editor {
         self.overlay = Overlay::None;
         if self.dirty {
             self.schedule_autosave(cx);
+        }
+        if let BufferMode::Store { note_id: Some(id) } = self.buffer {
+            self.emit_ipc_event(
+                "note.opened",
+                serde_json::json!({ "id": id, "title": self.title.to_string() }),
+            );
         }
         self.sync_images(cx);
         self.reset_caret_blink(cx);
@@ -1346,6 +1410,9 @@ impl Editor {
         self.autosave_task = None;
         self.image_cache.clear();
         self.store = None;
+        if let Some(path) = self.store_path.as_deref() {
+            let _ = crate::keyring::evict_passphrase(path);
+        }
         self.model = EditorModel::new("");
         self.buffer = BufferMode::Store { note_id: None };
         self.dirty = false;
@@ -1354,6 +1421,7 @@ impl Editor {
         self.status_echo = None;
         self.overlay = Overlay::None;
         self.outline_open = false;
+        self.emit_ipc_event("store.locked", serde_json::json!({}));
         self.open_unlock_prompt(false, PendingSurface::FocusMode, cx);
     }
 
@@ -1482,7 +1550,7 @@ impl Editor {
         self.set_font_scale(1.0, cx);
     }
 
-    fn save_current_config(&self) {
+    pub(crate) fn save_current_config(&self) {
         if let Some(path) = &self.config_path
             && let Err(err) = config::save_config(
                 path,
@@ -1492,6 +1560,8 @@ impl Editor {
                     glass: self.glass,
                     glass_opacity: self.glass_opacity,
                     folding: self.folding,
+                    keyring: self.keyring_enabled,
+                    ipc: self.ipc_enabled,
                 },
             )
         {
@@ -1589,7 +1659,7 @@ impl Editor {
         cx.notify();
     }
 
-    fn sync_images(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn sync_images(&mut self, cx: &mut Context<Self>) {
         let mut urls = Vec::new();
         for span in self.model.spans() {
             if matches!(span.kind, BlockKind::Image)
@@ -1747,6 +1817,7 @@ impl Editor {
         }
         self.overlay = Overlay::None;
         self.save_current_config();
+        self.emit_appearance_changed();
         cx.notify();
     }
 
@@ -1758,6 +1829,7 @@ impl Editor {
             gpui::WindowBackgroundAppearance::Opaque
         });
         self.save_current_config();
+        self.emit_appearance_changed();
         cx.notify();
     }
 
@@ -1789,6 +1861,7 @@ impl Editor {
             self.status_echo = Some(("glass".to_owned(), format!("{pct}%")));
         }
         self.save_current_config();
+        self.emit_appearance_changed();
         cx.notify();
     }
 
@@ -1842,6 +1915,11 @@ impl Editor {
             };
             match rekey_res {
                 Ok(()) => {
+                    if self.keyring_enabled
+                        && let Some(path) = self.store_path.as_deref()
+                    {
+                        let _ = crate::keyring::save_passphrase(path, &passphrase);
+                    }
                     if let Some(lock) = &mut self.lock {
                         lock.first.clear();
                         if let Some(again) = &mut lock.again {
@@ -1877,6 +1955,11 @@ impl Editor {
         match result {
             Ok(store) => {
                 self.store = Some(store);
+                if self.keyring_enabled
+                    && let Some(path) = self.store_path.as_deref()
+                {
+                    let _ = crate::keyring::save_passphrase(path, &passphrase);
+                }
                 if let Some(lock) = &mut self.lock {
                     lock.first.clear();
                     if let Some(again) = &mut lock.again {
@@ -1884,6 +1967,7 @@ impl Editor {
                     }
                 }
                 self.lock = None;
+                self.emit_ipc_event("store.unlocked", serde_json::json!({}));
                 self.sync_images(cx);
                 match then {
                     PendingSurface::Palette => {
@@ -1938,7 +2022,7 @@ impl Editor {
         cx.notify();
     }
 
-    fn refresh_palette(&mut self) {
+    pub(crate) fn refresh_palette(&mut self) {
         let has_file_store = self.store.as_ref().is_some_and(|s| s.path().is_some());
         let has_store = self.store.is_some();
         let can_delete = matches!(self.buffer, BufferMode::Store { note_id: Some(_) });
@@ -2196,6 +2280,7 @@ impl Editor {
                     return;
                 }
                 let _ = store.gc_assets();
+                self.emit_ipc_event("note.deleted", serde_json::json!({ "id": id }));
             }
             self.load_buffer(
                 String::new(),
@@ -2372,9 +2457,24 @@ impl Editor {
                     return;
                 };
                 let now = now_secs();
+                let mut saved_event = None;
                 match *note_id {
                     Some(id) => match store.update_note(id, &self.model.source, now) {
-                        Ok(()) => self.dirty = false,
+                        Ok(()) => {
+                            self.dirty = false;
+                            saved_event = Some(("note.saved", id));
+                        }
+                        Err(tabula_core::StoreError::SyncConflict { conflict_path }) => {
+                            let name = conflict_path
+                                .file_name()
+                                .and_then(|n| n.to_str())
+                                .unwrap_or("conflict.db")
+                                .to_owned();
+                            self.status_echo = Some((
+                                "sync conflict".to_owned(),
+                                format!("saved snapshot to {name}"),
+                            ));
+                        }
                         Err(err) => {
                             eprintln!("store update failed: {err}");
                             self.status_echo = Some(("save failed".to_owned(), err.to_string()));
@@ -2385,6 +2485,18 @@ impl Editor {
                             Ok(id) => {
                                 *note_id = Some(id);
                                 self.dirty = false;
+                                saved_event = Some(("note.created", id));
+                            }
+                            Err(tabula_core::StoreError::SyncConflict { conflict_path }) => {
+                                let name = conflict_path
+                                    .file_name()
+                                    .and_then(|n| n.to_str())
+                                    .unwrap_or("conflict.db")
+                                    .to_owned();
+                                self.status_echo = Some((
+                                    "sync conflict".to_owned(),
+                                    format!("saved snapshot to {name}"),
+                                ));
                             }
                             Err(err) => {
                                 eprintln!("store save failed: {err}");
@@ -2397,11 +2509,17 @@ impl Editor {
                         self.dirty = false;
                     }
                 }
+                if let Some((ev, id)) = saved_event {
+                    self.emit_ipc_event(
+                        ev,
+                        serde_json::json!({ "id": id, "title": self.title.to_string() }),
+                    );
+                }
             }
         }
     }
 
-    fn open_all_notes(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn open_all_notes(&mut self, cx: &mut Context<Self>) {
         self.overlay = Overlay::AllNotes(AllNotesState::default());
         self.refresh_all_notes();
         self.reset_caret_blink(cx);
@@ -2965,7 +3083,7 @@ fn decode_render_image(format: ImageFormat, bytes: Vec<u8>, cx: &App) -> CachedI
     }
 }
 
-fn collect_image_urls(source: &str) -> Vec<String> {
+pub(crate) fn collect_image_urls(source: &str) -> Vec<String> {
     let mut urls = Vec::new();
     let mut options = ComrakOptions::default();
     options.extension.table = true;

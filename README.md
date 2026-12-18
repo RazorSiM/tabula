@@ -8,7 +8,8 @@ Notes render inline while you read and reveal raw Markdown only for the block ho
 ## What it does
 
 - **Inline-render Markdown**: CommonMark + GFM (headings, tables, strikethrough, task checkboxes, footnotes, inline images, and 150+ language syntax highlighting via `syntect` + `two-face`).
-- **Single sealed store**: notes, FTS5 search indexes, and pasted/dropped images live in `$XDG_DATA_HOME/tabula/notes.db`, encrypted at rest with Argon2id + XChaCha20-Poly1305. Includes an advisory single-instance lock, passphrase re-keying, orphaned asset GC, and bulk Markdown import/export.
+- **Single sealed store**: notes, FTS5 search indexes, and pasted/dropped images live in `$XDG_DATA_HOME/tabula/notes.db`, encrypted at rest with Argon2id + XChaCha20-Poly1305. Includes an advisory single-instance lock, sync-conflict snapshot protection, optional OS keyring auto-unlock (`org.freedesktop.secrets`, evicted on `Ctrl+L`), passphrase re-keying, orphaned asset GC, and bulk Markdown import/export.
+- **Desktop IPC & CLI (`tabula ctl`)**: Store-mode instances expose a user-private Unix socket (`$XDG_RUNTIME_DIR/tabula/ipc.sock`) for bars, launchers, panels, and idle hooks, with a `tabula ctl` CLI (including cold keyring fallback and `events` streaming) plus a reference [Noctalia v5 plugin](plugins/noctalia/tabula/README.md).
 - **File mode**: pass a path (`tabula path/to/note.md`) to edit a standalone Markdown file directly without opening the store.
 - **Self-contained PDF export**: compiles notes and embedded images to PDF in-process via Typst using bundled `Source Serif 4` and `JetBrains Mono` fonts.
 - **Themes & glass**: syncs with a live Noctalia desktop palette or switches between 6 built-in dark themes (Gruvbox, Catppuccin Mocha, Nord, Tokyo Night, Dracula, Rose Pine), with optional Wayland backdrop blur.
@@ -100,6 +101,8 @@ See [docs/features.md](docs/features.md) for the complete list of shortcuts and 
 
 - [Architecture](docs/architecture.md)
 - [Features & Shortcuts](docs/features.md)
+- [Local IPC & Plugin Protocol](docs/ipc.md)
+- [Noctalia v5 Plugin](plugins/noctalia/tabula/README.md)
 - [Domain Glossary](GLOSSARY.md)
 - [Security & Threat Model](SECURITY.md)
 

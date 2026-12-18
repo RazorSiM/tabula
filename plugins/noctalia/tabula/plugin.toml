@@ -1,0 +1,36 @@
+id = "tabula/tabula"
+name = "Tabula Notes"
+version = "0.1.0"
+plugin_api = 17
+author = "tabula"
+license = "MIT"
+icon = "file-text"
+tags = ["notes", "productivity", "launcher"]
+dependencies = []
+description = "Bar status widget, /tb launcher search & quick capture, panel, and Control Center shortcut for Tabula."
+
+[[widget]]
+id = "widget"
+entry = "widget.luau"
+
+[[panel]]
+id = "panel"
+entry = "panel.luau"
+placement = "attached"
+position = "auto"
+open_near_click = true
+width = 360
+height = 420
+dismiss_on_outside_click = true
+
+[[launcher_provider]]
+id = "search"
+entry = "launcher.luau"
+prefix = "tb"
+glyph = "file-text"
+include_in_global_search = false
+debounce_ms = 150
+
+[[shortcut]]
+id = "shortcut"
+entry = "shortcut.luau"
