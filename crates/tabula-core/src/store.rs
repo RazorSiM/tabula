@@ -6,9 +6,11 @@
 //! indexing, and an FTS5 virtual table mirrors each Note for the Palette and All Notes
 //! search, ranked with recency favored. Delete is explicit, never automatic.
 
+use std::cell::Cell;
 use std::collections::HashSet;
 use std::fs::TryLockError;
 use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use rusqlite::{Connection, MAIN_DB, OptionalExtension, params};
 use sha2::{Digest, Sha256};
@@ -72,6 +74,18 @@ pub enum Error {
     ExistingSnapshot,
     /// Another `tabula` process or window already holds an exclusive lock on this store file.
     Locked,
+    /// The sealed store file on disk was modified externally (e.g., by file sync) since it was
+    /// opened or last saved; local changes were written to `conflict_path` instead of overwriting.
+    SyncConflict {
+        conflict_path: PathBuf,
+    },
+}
+
+impl Error {
+    /// Returns `true` when a query found no matching row (e.g. missing note id).
+    pub fn is_not_found(&self) -> bool {
+        matches!(self, Error::Sqlite(rusqlite::Error::QueryReturnedNoRows))
+    }
 }
 
 impl std::fmt::Display for Error {
@@ -84,6 +98,11 @@ impl std::fmt::Display for Error {
             Error::NoFile => write!(f, "the store has no database file of its own"),
             Error::ExistingSnapshot => write!(f, "a snapshot by this name already exists"),
             Error::Locked => write!(f, "this store is already open in another tabula window"),
+            Error::SyncConflict { conflict_path } => write!(
+                f,
+                "store changed on disk; saved conflict snapshot to {}",
+                conflict_path.display()
+            ),
         }
     }
 }
@@ -146,6 +165,9 @@ pub struct Store {
     /// Advisory exclusive lock held while this store is open so two windows cannot
     /// overwrite each other's sealed file.
     _lock: Option<std::fs::File>,
+    /// SHA-256 of the sealed file bytes at open / last successful write, used to detect
+    /// external modifications (e.g., file sync) before overwriting `path`.
+    last_disk_hash: Cell<Option<[u8; 32]>>,
 }
 
 impl Store {
@@ -168,24 +190,25 @@ impl Store {
         let mut conn = Connection::open_in_memory()?;
         // What the passphrase is for: unsealing a store that already is one, or sealing one
         // that is being created (or adopted) — never both on the same file.
-        let (sealed, fresh, adopted) = match file {
+        let (sealed, fresh, adopted, initial_hash) = match file {
             Some(bytes) if seal::is_sealed(&bytes) => {
+                let hash = sha256_bytes(&bytes);
                 let (sealed, db) = match seal::unseal(passphrase, &bytes) {
                     Ok(sealed) => sealed,
                     Err(seal::Refusal::WrongPassphrase) => return Err(Error::WrongPassphrase),
                     Err(seal::Refusal::NotASeal) => return Err(Error::NotAStore),
                 };
                 conn.deserialize_read_exact(MAIN_DB, &db[..], db.len(), false)?;
-                (sealed, false, false)
+                (sealed, false, false, Some(hash))
             }
             // A store from before encryption: adopted — the database reads as
             // it lies, and the passphrase chosen seals it in place before anything else.
             Some(bytes) if bytes.starts_with(seal::SQLITE_MAGIC) => {
                 conn.deserialize_read_exact(MAIN_DB, &bytes[..], bytes.len(), false)?;
-                (seal::seal_for(passphrase), true, true)
+                (seal::seal_for(passphrase), true, true, None)
             }
             Some(_) => return Err(Error::NotAStore),
-            None => (seal::seal_for(passphrase), true, false),
+            None => (seal::seal_for(passphrase), true, false, None),
         };
         conn.execute_batch(SCHEMA)?;
         if adopted {
@@ -201,6 +224,7 @@ impl Store {
             path: Some(path.to_owned()),
             seal: Some(sealed),
             _lock: Some(lock),
+            last_disk_hash: Cell::new(initial_hash),
         };
         if fresh {
             store.persist()?;
@@ -219,6 +243,7 @@ impl Store {
             path: None,
             seal: None,
             _lock: None,
+            last_disk_hash: Cell::new(None),
         })
     }
 
@@ -295,6 +320,28 @@ impl Store {
             .query_row("SELECT source FROM notes WHERE id = ?1", [id], |row| {
                 row.get(0)
             })?)
+    }
+
+    /// A note's `updated_at` timestamp (unix seconds), or `None` if no row has `id`.
+    pub fn note_updated_at(&self, id: NoteId) -> Result<Option<f64>> {
+        Ok(self
+            .conn
+            .query_row("SELECT updated_at FROM notes WHERE id = ?1", [id], |row| {
+                row.get(0)
+            })
+            .optional()?)
+    }
+
+    /// Metadata summary for a single note, or `None` if no row has `id`.
+    pub fn note_summary(&self, id: NoteId) -> Result<Option<ListedNote>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT id, title, tags, updated_at, source FROM notes WHERE id = ?1",
+                [id],
+                listed_note,
+            )
+            .optional()?)
     }
 
     /// How many notes the store holds.
@@ -387,7 +434,7 @@ impl Store {
         let new_seal = seal::seal_for(new_passphrase);
         let data = self.conn.serialize(MAIN_DB)?;
         let bytes = seal::seal(&new_seal, &data);
-        crate::file_mode::save_bytes(path, &bytes)?;
+        self.write_sealed_checked(path, &bytes)?;
         self.seal = Some(new_seal);
         Ok(())
     }
@@ -588,7 +635,20 @@ impl Store {
         };
         let data = self.conn.serialize(MAIN_DB)?;
         let bytes = seal::seal(sealed, &data);
-        crate::file_mode::save_bytes(path, &bytes)?;
+        self.write_sealed_checked(path, &bytes)
+    }
+
+    fn write_sealed_checked(&self, path: &Path, bytes: &[u8]) -> Result<()> {
+        if let Some(expected) = self.last_disk_hash.get()
+            && let Ok(disk_bytes) = std::fs::read(path)
+            && sha256_bytes(&disk_bytes) != expected
+        {
+            let conflict_path = conflict_snapshot_path(path);
+            crate::file_mode::save_bytes(&conflict_path, bytes)?;
+            return Err(Error::SyncConflict { conflict_path });
+        }
+        crate::file_mode::save_bytes(path, bytes)?;
+        self.last_disk_hash.set(Some(sha256_bytes(bytes)));
         Ok(())
     }
 
@@ -631,6 +691,31 @@ impl Store {
         hits.truncate(limit);
         Ok(hits)
     }
+}
+
+fn sha256_bytes(bytes: &[u8]) -> [u8; 32] {
+    let mut hasher = Sha256::new();
+    hasher.update(bytes);
+    hasher.finalize().into()
+}
+
+fn conflict_snapshot_path(path: &Path) -> PathBuf {
+    let dir = path.parent().unwrap_or_else(|| Path::new(""));
+    let stem = path
+        .file_stem()
+        .and_then(std::ffi::OsStr::to_str)
+        .unwrap_or("notes");
+    let now_ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis();
+    let mut candidate = dir.join(format!("{stem}.conflict-{now_ms}.db"));
+    let mut idx = 2usize;
+    while candidate.exists() {
+        candidate = dir.join(format!("{stem}.conflict-{now_ms}-{idx}.db"));
+        idx += 1;
+    }
+    candidate
 }
 
 /// Mirrors one Note into the FTS table. The `body` column carries the whole raw source, so

@@ -637,3 +637,42 @@ fn export_all_and_import_markdown_paths_round_trip() {
     );
     assert_eq!(store2.note_count().expect("count"), 3);
 }
+
+#[test]
+fn sequential_saves_succeed_and_external_modification_writes_conflict_snapshot() {
+    let dir = TempDir::new().expect("tempdir");
+    let db = dir.path().join("notes.db");
+    let store = Store::open(&db, PASSPHRASE).expect("open");
+    let id1 = store.save_note("# First\n", NOW).expect("first save");
+    store
+        .update_note(id1, "# First\n\nEdited.", NOW + 1.0)
+        .expect("sequential update succeeds");
+
+    // Simulate an external sync (e.g. Syncthing) replacing notes.db on disk.
+    let external_bytes = b"externally-synced-payload";
+    std::fs::write(&db, external_bytes).expect("external write");
+
+    let err = store
+        .save_note("# Unsaved Local\n", NOW + 2.0)
+        .expect_err("sync conflict must be detected");
+    let conflict_path = match err {
+        tabula_core::StoreError::SyncConflict { conflict_path } => conflict_path,
+        other => panic!("expected SyncConflict, got {other:?}"),
+    };
+    assert_eq!(
+        std::fs::read(&db).expect("read db"),
+        external_bytes,
+        "external file on disk must not be overwritten"
+    );
+    assert!(conflict_path.is_file(), "conflict snapshot was written");
+
+    drop(store);
+    let recovered = Store::open(&conflict_path, PASSPHRASE).expect("conflict snapshot opens");
+    let titles: Vec<_> = recovered
+        .list_notes()
+        .expect("list")
+        .into_iter()
+        .map(|n| n.title)
+        .collect();
+    assert!(titles.contains(&"Unsaved Local".to_owned()));
+}

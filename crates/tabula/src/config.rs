@@ -17,6 +17,8 @@ pub struct AppConfig {
     pub glass: bool,
     pub glass_opacity: f32,
     pub folding: bool,
+    pub keyring: bool,
+    pub ipc: bool,
 }
 
 impl Default for AppConfig {
@@ -27,6 +29,8 @@ impl Default for AppConfig {
             glass: true,
             glass_opacity: DEFAULT_GLASS_OPACITY,
             folding: true,
+            keyring: true,
+            ipc: true,
         }
     }
 }
@@ -110,6 +114,16 @@ pub fn load_config(path: &Path) -> AppConfig {
                     cfg.folding = folding;
                 }
             }
+            "keyring" => {
+                if let Ok(keyring) = value.parse::<bool>() {
+                    cfg.keyring = keyring;
+                }
+            }
+            "ipc" => {
+                if let Ok(ipc) = value.parse::<bool>() {
+                    cfg.ipc = ipc;
+                }
+            }
             _ => {}
         }
     }
@@ -126,12 +140,14 @@ pub fn save_config(path: &Path, cfg: AppConfig) -> std::io::Result<()> {
         .glass_opacity
         .clamp(MIN_GLASS_OPACITY, MAX_GLASS_OPACITY);
     let body = format!(
-        "theme = {}\nfont_scale = {:.2}\nglass = {}\nglass_opacity = {:.2}\nfolding = {}\n",
+        "theme = {}\nfont_scale = {:.2}\nglass = {}\nglass_opacity = {:.2}\nfolding = {}\nkeyring = {}\nipc = {}\n",
         cfg.theme.name(),
         scale,
         cfg.glass,
         opacity,
-        cfg.folding
+        cfg.folding,
+        cfg.keyring,
+        cfg.ipc
     );
     tabula_core::file_mode::save_bytes(path, body.as_bytes())
 }
@@ -154,6 +170,8 @@ mod tests {
                     glass: true,
                     glass_opacity: DEFAULT_GLASS_OPACITY,
                     folding: true,
+                    keyring: true,
+                    ipc: true,
                 },
             )
             .expect("config writes");
@@ -196,6 +214,8 @@ mod tests {
                 glass: true,
                 glass_opacity: DEFAULT_GLASS_OPACITY,
                 folding: true,
+                keyring: true,
+                ipc: true,
             },
         )
         .expect("config writes");
@@ -205,16 +225,22 @@ mod tests {
         assert_eq!(cfg.theme, ThemeId::Nord);
         assert_eq!(cfg.font_scale, 1.0);
         assert!(cfg.glass);
+        assert!(cfg.keyring);
+        assert!(cfg.ipc);
         assert!((cfg.glass_opacity - DEFAULT_GLASS_OPACITY).abs() < 0.01);
         cfg.font_scale = 1.25;
         cfg.glass = false;
         cfg.glass_opacity = 0.50;
+        cfg.keyring = false;
+        cfg.ipc = false;
         cfg.theme = ThemeId::Noctalia;
         save_config(&path, cfg).unwrap();
         let reloaded = load_config(&path);
         assert_eq!(reloaded.theme, ThemeId::Noctalia);
         assert!((reloaded.font_scale - 1.25).abs() < 0.01);
         assert!(!reloaded.glass);
+        assert!(!reloaded.keyring);
+        assert!(!reloaded.ipc);
         assert!((reloaded.glass_opacity - 0.50).abs() < 0.01);
     }
 

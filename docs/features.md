@@ -2,8 +2,9 @@
 
 ## Modes
 
-- **Store mode** (`tabula`): opens behind the Unlock prompt (`$XDG_DATA_HOME/tabula/notes.db`). On first launch, enter your passphrase twice to create and seal the store.
+- **Store mode** (`tabula`): opens behind the Unlock prompt (`$XDG_DATA_HOME/tabula/notes.db`). On first launch, enter your passphrase twice to create and seal the store. With `keyring = true` (default), the passphrase is stored in your OS Secret Service (`org.freedesktop.secrets`) for automatic unlock on future launches; `Ctrl+L` (or `tabula ctl lock`) evicts the keyring entry and returns to the Unlock prompt.
 - **File mode** (`tabula <path>`): edits a `.md` file directly without touching the sealed store. Pressing `Ctrl+P`, `Ctrl+O`, or `Ctrl+N` offers a cancellable Unlock prompt to jump into Store mode.
+- **Desktop IPC (`tabula ctl`)**: running Store-mode instances expose a user-private Unix socket (`$XDG_RUNTIME_DIR/tabula/ipc.sock`) for shell bars, launchers, panels, and idle hooks (`ipc = true` default). See [ipc.md](ipc.md).
 
 ## Inline-Render Markdown (CommonMark + GFM)
 
