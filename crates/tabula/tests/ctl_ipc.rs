@@ -17,6 +17,49 @@ fn ctl_returns_exit_2_when_socket_absent_and_no_cold() {
         "list",
     ]);
     assert_eq!(code, ErrorCode::NotRunning.exit_code());
+
+    // `--no-cold lock` and `--socket <custom> lock` must not touch the keyring or claim cold lock.
+    let lock_code = tabula::ctl::run([
+        "--socket",
+        sock.to_str().unwrap(),
+        "--no-cold",
+        "--json",
+        "lock",
+    ]);
+    assert_eq!(lock_code, ErrorCode::NotRunning.exit_code());
+
+    let custom_sock_lock = tabula::ctl::run(["--socket", sock.to_str().unwrap(), "--json", "lock"]);
+    assert_eq!(custom_sock_lock, ErrorCode::NotRunning.exit_code());
+}
+
+#[test]
+fn ctl_rejects_non_finite_floats() {
+    let dir = TempDir::new().unwrap();
+    let sock = dir.path().join("missing.sock");
+    assert_eq!(
+        tabula::ctl::run([
+            "--socket",
+            sock.to_str().unwrap(),
+            "--json",
+            "appearance",
+            "--opacity",
+            "NaN",
+        ]),
+        ErrorCode::InvalidParams.exit_code()
+    );
+    assert_eq!(
+        tabula::ctl::run([
+            "--socket",
+            sock.to_str().unwrap(),
+            "--json",
+            "update",
+            "1",
+            "body",
+            "--expected-updated-at",
+            "inf",
+        ]),
+        ErrorCode::InvalidParams.exit_code()
+    );
 }
 
 #[test]

@@ -1182,6 +1182,14 @@ impl EditorModel {
         self.apply(range, text);
     }
 
+    /// Replaces the entire buffer through the undoable edit path and places the caret at
+    /// `caret` (clamped to a char boundary).
+    pub fn replace_all(&mut self, text: &str, caret: usize) {
+        let end = self.source.len();
+        self.apply(0..end, text);
+        self.set_caret(caret.min(self.source.len()));
+    }
+
     /// Enter: continues list/task/blockquote markers on the current line (or exits an
     /// empty item), and inserts a plain newline elsewhere or inside fences/frontmatter.
     pub fn enter(&mut self) {

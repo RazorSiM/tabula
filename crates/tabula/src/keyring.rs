@@ -7,6 +7,7 @@
 //! cleanly to the Unlock prompt (or exit code `3` in `tabula ctl`).
 
 use std::collections::HashMap;
+use std::ops::Deref;
 use std::path::Path;
 use std::time::Duration;
 
@@ -14,31 +15,44 @@ use futures_lite::future;
 
 const KEYRING_TIMEOUT: Duration = Duration::from_millis(1500);
 
+/// Passphrase buffer that zeroizes its heap bytes on drop.
+pub struct SecretPassphrase(String);
+
+impl SecretPassphrase {
+    pub fn new(raw: String) -> Self {
+        Self(raw)
+    }
+}
+
+impl Deref for SecretPassphrase {
+    type Target = str;
+
+    fn deref(&self) -> &str {
+        &self.0
+    }
+}
+
+impl Drop for SecretPassphrase {
+    fn drop(&mut self) {
+        // SAFETY: zeroizing owned UTF-8 buffer bytes right before freeing.
+        let bytes = unsafe { self.0.as_bytes_mut() };
+        for byte in bytes {
+            unsafe { std::ptr::write_volatile(byte, 0) };
+        }
+        std::sync::atomic::compiler_fence(std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
 /// Returns `true` when OS keyring access is suppressed by `TABULA_NO_KEYRING`.
 pub fn is_disabled_by_env() -> bool {
     std::env::var("TABULA_NO_KEYRING")
-        .map(|v| !v.is_empty() && v != "0" && !v.eq_ignore_ascii_case("false"))
-        .unwrap_or(false)
+        .is_ok_and(|v| !v.is_empty() && v != "0" && !v.eq_ignore_ascii_case("false"))
 }
 
 /// Computes a stable, path-scoped identifier for `store_path` so dev/test/secondary
 /// stores never collide with the user's primary store in the keyring.
 pub fn store_account_id(store_path: &Path) -> String {
-    let normalized = if let Some(parent) = store_path.parent().filter(|p| !p.as_os_str().is_empty())
-    {
-        if let Ok(canon) = std::fs::canonicalize(parent) {
-            match store_path.file_name() {
-                Some(name) => canon.join(name),
-                None => canon,
-            }
-        } else {
-            store_path.to_path_buf()
-        }
-    } else {
-        store_path.to_path_buf()
-    };
-    let full = tabula_core::asset_id(normalized.as_os_str().as_encoded_bytes(), "store");
-    full.strip_suffix(".store").unwrap_or(&full).to_owned()
+    tabula_core::store::canonical_store_id(store_path)
 }
 
 fn attributes(store_path: &Path) -> HashMap<&'static str, String> {
@@ -61,7 +75,7 @@ where
 /// Fetches the stored passphrase for `store_path` if the default Secret Service
 /// collection is available and already unlocked. Never blocks on an interactive OS
 /// unlock dialog.
-pub fn load_passphrase(store_path: &Path) -> Option<String> {
+pub fn load_passphrase(store_path: &Path) -> Option<SecretPassphrase> {
     if is_disabled_by_env() {
         return None;
     }
@@ -86,8 +100,20 @@ pub fn load_passphrase(store_path: &Path) -> Option<String> {
             return Ok(None);
         }
         let secret = item.secret().await.map_err(|e| e.to_string())?;
-        let text = String::from_utf8(secret.as_bytes().to_vec()).map_err(|e| e.to_string())?;
-        Ok(Some(text))
+        let mut raw = secret.as_bytes().to_vec();
+        let text = match String::from_utf8(raw.clone()) {
+            Ok(s) => s,
+            Err(e) => {
+                for b in &mut raw {
+                    unsafe { std::ptr::write_volatile(b, 0) };
+                }
+                return Err(e.to_string());
+            }
+        };
+        for b in &mut raw {
+            unsafe { std::ptr::write_volatile(b, 0) };
+        }
+        Ok(Some(SecretPassphrase::new(text)))
     })
     .ok()
     .flatten()
@@ -100,7 +126,7 @@ pub fn save_passphrase(store_path: &Path, passphrase: &str) -> Result<(), String
         return Ok(());
     }
     let attrs = attributes(store_path);
-    let secret = passphrase.to_owned();
+    let secret = SecretPassphrase::new(passphrase.to_owned());
     run_with_timeout(async move {
         let service = oo7::dbus::Service::new().await.map_err(|e| e.to_string())?;
         let collection = service
@@ -138,14 +164,14 @@ pub fn evict_passphrase(store_path: &Path) -> Result<(), String> {
             .await
             .map_err(|e| e.to_string())?;
         if collection.is_locked().await.map_err(|e| e.to_string())? {
-            return Ok(());
+            return Err("keyring collection is locked".to_owned());
         }
         let items = collection
             .search_items(&attrs)
             .await
             .map_err(|e| e.to_string())?;
         for item in items {
-            let _ = item.delete(None).await;
+            item.delete(None).await.map_err(|e| e.to_string())?;
         }
         Ok(())
     })
