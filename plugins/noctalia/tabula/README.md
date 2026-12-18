@@ -1,6 +1,6 @@
 # Tabula Noctalia Plugin
 
-Reference **Noctalia v5** (`plugin_api = 3`) plugin built on `tabula ctl`:
+Reference **Noctalia v5** (`plugin_api = 17`) plugin built on `tabula ctl`:
 
 - **Bar widget** (`widget.luau`): shows lock/active-note status; left-click toggles the side panel, right-click locks Tabula (`tabula ctl lock`).
 - **Launcher provider** (`launcher.luau`): `/tb` lists recent notes, `/tb <query>` runs FTS5 search, `/tb + <text>` quick-creates a note, and Enter focuses/opens the note in Tabula.

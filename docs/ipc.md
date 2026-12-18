@@ -45,6 +45,7 @@ Error codes and `tabula ctl` exit codes:
 - `system.hello` — `{ protocol_version, app_version, pid, capabilities }`
 - `store.status` — `{ running, state: "locked" | "unlocked" | "file" | "stopped", active_note, note_count, theme, glass, glass_opacity }`
 - `store.lock` — flushes, seals, **evicts OS keyring entry**, emits `store.locked`, and shows Unlock prompt
+- `ui.appearance` — `{ theme?, glass?, glass_opacity? }`
 - `window.focus` — activates/raises the Tabula window
 - `window.quit` — flushes, seals, and closes Tabula
 
@@ -52,16 +53,15 @@ Error codes and `tabula ctl` exit codes:
 - `notes.list` — `{ limit?, offset?, tag?, query? }` → `{ notes: [...] }`
 - `notes.search` — `{ query, limit? }` → `{ hits: [...] }`
 - `notes.get` — `{ id: i64 | "active", include_source?, include_headings? }`
-- `notes.open` — `{ id, heading?, focus_window? }`
+- `notes.open` — `{ id: i64 | "active", heading?, focus_window? }`
 - `notes.create` — `{ title?, content?, tags?, open?, focus_window? }`
 - `notes.append` / `notes.prepend` — `{ id: i64 | "active", text, newline? }`
 - `notes.update` — `{ id: i64 | "active", source, expected_updated_at? }`
-- `notes.delete` — `{ id, confirm: true }`
-- `notes.export` — `{ id: i64 | "active", format: "markdown" | "pdf", dest_path }`
+- `notes.delete` — `{ id: i64 | "active", confirm: true }`
+- `notes.export` — `{ id: i64 | "active", format: "markdown" | "md" | "pdf", dest_path }`
 
-### UI & Events
+### UI Overlays & Events
 - `ui.overlay` — `{ show: "palette" | "all_notes" | "outline" | "theme" | "export" | "keymap" | "find" | "none", focus_window? }`
-- `ui.appearance` — `{ theme?, glass?, glass_opacity? }`
 - `events.subscribe` — replies `{ ok: true, result: { subscribed: true } }` then streams NDJSON `Event` objects:
   - `store.locked`, `store.unlocked`
   - `note.opened`, `note.created`, `note.saved`, `note.deleted`

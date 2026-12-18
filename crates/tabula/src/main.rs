@@ -20,13 +20,24 @@ use gpui_platform::application;
 use tabula::editor::Editor;
 
 fn main() {
-    let mut raw_args = std::env::args().skip(1);
-    if raw_args.next().as_deref() == Some("ctl") {
-        exit(tabula::ctl::run(raw_args));
+    let mut args = std::env::args_os().skip(1).peekable();
+    if args.peek().is_some_and(|a| a == "ctl") {
+        args.next();
+        exit(tabula::ctl::run(args));
+    }
+    if args.peek().is_some_and(|a| a == "--help" || a == "-h") {
+        println!(
+            "tabula {}\n\nUSAGE:\n  tabula [path]\n  tabula ctl <SUBCOMMAND>\n\nRun `tabula ctl --help` for IPC and CLI subcommands.",
+            env!("CARGO_PKG_VERSION")
+        );
+        return;
+    }
+    if args.peek().is_some_and(|a| a == "--version" || a == "-V") {
+        println!("tabula {}", env!("CARGO_PKG_VERSION"));
+        return;
     }
 
     // File mode: a single path argument is the document, byte-verbatim.
-    let mut args = std::env::args_os().skip(1);
     let file_arg = match (args.next(), args.next()) {
         (None, _) => None,
         (Some(arg), None) => {
@@ -38,7 +49,7 @@ fn main() {
             Some((source, path))
         }
         (Some(_), Some(_)) => {
-            eprintln!("tabula: too many arguments\nusage: tabula [path]");
+            eprintln!("tabula: too many arguments\nusage: tabula [path] | tabula ctl <subcommand>");
             exit(1);
         }
     };
@@ -75,6 +86,7 @@ fn main() {
             Some((srv, bus, rx)) => (Some(std::sync::Arc::new(srv)), Some(bus), Some(rx)),
             None => (None, None, None),
         };
+        let ipc_server_loop = ipc_server.clone();
 
         let bounds = Bounds::centered(None, size(px(1440.), px(1080.)), cx);
         let window = cx
@@ -122,18 +134,29 @@ fn main() {
             let win_handle = window;
             cx.spawn(async move |cx| {
                 while let Ok(pending) = rx.recv().await {
-                    let resp = win_handle
+                    let req_id = pending.req.id;
+                    let (resp, should_quit) = win_handle
                         .update(cx, |editor, window, cx| {
-                            tabula::ipc::dispatch_request(editor, window, cx, pending.req)
+                            tabula::ipc::dispatch_request(editor, window, cx, &pending.req)
                         })
                         .unwrap_or_else(|err| {
-                            tabula_core::ipc::Response::err(
-                                0,
-                                tabula_core::ipc::ErrorCode::Internal,
-                                err.to_string(),
+                            (
+                                tabula_core::ipc::Response::err(
+                                    req_id,
+                                    tabula_core::ipc::ErrorCode::Internal,
+                                    err.to_string(),
+                                ),
+                                false,
                             )
                         });
                     let _ = pending.reply.send(resp);
+                    if should_quit {
+                        if let Some(srv) = &ipc_server_loop {
+                            srv.shutdown_and_cleanup();
+                        }
+                        cx.update(|cx| cx.quit());
+                        break;
+                    }
                 }
             })
             .detach();

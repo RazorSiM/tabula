@@ -1,8 +1,11 @@
 use std::io::{BufRead, BufReader, Write};
+use std::os::unix::net::UnixListener;
 use std::time::Duration;
 
+use tabula_core::Store;
 use tabula_core::ipc::{
-    ErrorCode, Event, IpcClient, PROTOCOL_VERSION, Request, Response, bind_socket, verify_peer_uid,
+    CreateParams, ErrorCode, Event, IpcClient, PROTOCOL_VERSION, Request, Response, bind_socket,
+    build_new_note_source, execute_store_op, verify_peer_uid,
 };
 use tempfile::TempDir;
 
@@ -38,18 +41,84 @@ fn protocol_types_round_trip_json() {
 }
 
 #[test]
-fn bind_socket_cleans_stale_and_refuses_live_listener() {
+fn bind_socket_cleans_stale_socket_and_refuses_regular_file_or_live_listener() {
     let dir = TempDir::new().expect("tempdir");
     let sock_path = dir.path().join("tabula").join("ipc.sock");
 
-    // Stale regular file / dead socket should be cleaned up and bound cleanly.
+    // Must never unlink a regular file.
     std::fs::create_dir_all(sock_path.parent().unwrap()).expect("mkdir");
-    std::fs::write(&sock_path, b"stale").expect("write stale file");
+    std::fs::write(&sock_path, b"important").expect("write regular file");
+    let reg_err = bind_socket(&sock_path).expect_err("must refuse regular file");
+    assert_eq!(reg_err.kind(), std::io::ErrorKind::AlreadyExists);
+    assert_eq!(std::fs::read(&sock_path).unwrap(), b"important");
+    std::fs::remove_file(&sock_path).unwrap();
 
-    let listener = bind_socket(&sock_path).expect("binds over stale path");
+    // Dead Unix socket should be cleaned up and rebound cleanly.
+    let dead = UnixListener::bind(&sock_path).expect("bind dead");
+    drop(dead);
+    let listener = bind_socket(&sock_path).expect("binds over stale socket");
     let err = bind_socket(&sock_path).expect_err("refuses live listener");
     assert_eq!(err.kind(), std::io::ErrorKind::AddrInUse);
     drop(listener);
+}
+
+#[test]
+fn notes_list_handles_u64_max_offset_query_plus_tag_and_yaml_escaping() {
+    let dir = TempDir::new().expect("tempdir");
+    let store = Store::open(dir.path().join("notes.db"), "pw").expect("open");
+    let now = 1_700_000_000.0;
+
+    // 5 notes matching "alpha"; only the oldest has tag "target".
+    store
+        .save_note("---\ntags: [target]\n---\n\n# alpha 1\n", now)
+        .unwrap();
+    for i in 2..=5 {
+        store
+            .save_note(&format!("# alpha {i}\n"), now + f64::from(i))
+            .unwrap();
+    }
+
+    // query + tag with limit=1 must still find the tagged note ranked past limit.
+    let res = execute_store_op(
+        &store,
+        "notes.list",
+        &serde_json::json!({ "query": "alpha", "tag": "target", "limit": 1 }),
+        None,
+        now + 10.0,
+        &[],
+    )
+    .expect("query+tag list");
+    assert_eq!(res["notes"].as_array().unwrap().len(), 1);
+    assert_eq!(res["notes"][0]["title"], "alpha 1");
+
+    // u64::MAX offset must not panic or overflow.
+    let empty = execute_store_op(
+        &store,
+        "notes.list",
+        &serde_json::json!({ "query": "alpha", "offset": u64::MAX, "limit": 10 }),
+        None,
+        now + 10.0,
+        &[],
+    )
+    .expect("u64::MAX offset");
+    assert!(empty["notes"].as_array().unwrap().is_empty());
+
+    // Special tag characters are YAML-escaped and existing frontmatter is preserved.
+    let src = build_new_note_source(&CreateParams {
+        title: Some("Tagged".to_owned()),
+        content: "Body".to_owned(),
+        tags: vec!["a, b".to_owned(), "c:d".to_owned()],
+        ..Default::default()
+    });
+    assert!(src.contains("\"a, b\""));
+    assert!(src.contains("\"c:d\""));
+
+    let fm_src = build_new_note_source(&CreateParams {
+        content: "---\ntags: [keep]\n---\n\nHello".to_owned(),
+        tags: vec!["extra".to_owned()],
+        ..Default::default()
+    });
+    assert_eq!(fm_src.matches("---\n").count(), 2);
 }
 
 #[test]

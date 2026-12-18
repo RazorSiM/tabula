@@ -271,8 +271,7 @@ impl Store {
         )?;
         let id = tx.last_insert_rowid();
         index_in(&tx, id, source, &title, &tags)?;
-        tx.commit()?;
-        self.persist()?;
+        self.commit_or_conflict(tx)?;
         Ok(id)
     }
 
@@ -292,8 +291,7 @@ impl Store {
         }
         tx.execute("DELETE FROM notes_fts WHERE note_id = ?1", [id])?;
         index_in(&tx, id, source, &title, &tags)?;
-        tx.commit()?;
-        self.persist()?;
+        self.commit_or_conflict(tx)?;
         Ok(())
     }
 
@@ -308,8 +306,7 @@ impl Store {
             return Ok(false);
         }
         tx.execute("DELETE FROM notes_fts WHERE note_id = ?1", [id])?;
-        tx.commit()?;
-        self.persist()?;
+        self.commit_or_conflict(tx)?;
         Ok(true)
     }
 
@@ -356,12 +353,13 @@ impl Store {
     /// hash, re-sealing the store atomically when new, and returns its asset id (`<hash>.<ext>`).
     pub fn save_asset(&self, mime: &str, ext: &str, bytes: &[u8], now: f64) -> Result<String> {
         let id = asset_id(bytes, ext);
-        let changed = self.conn.execute(
+        let tx = self.conn.unchecked_transaction()?;
+        let changed = tx.execute(
             "INSERT OR IGNORE INTO assets (id, mime, bytes, created_at) VALUES (?1, ?2, ?3, ?4)",
             params![id, mime, bytes, now],
         )?;
         if changed > 0 {
-            self.persist()?;
+            self.commit_or_conflict(tx)?;
         }
         Ok(id)
     }
@@ -419,6 +417,10 @@ impl Store {
         for id in &orphans {
             tx.execute("DELETE FROM assets WHERE id = ?1", [id])?;
         }
+        if self.disk_changed()? {
+            self.write_conflict_snapshot(None)?;
+            unreachable!()
+        }
         tx.commit()?;
         self.conn.execute_batch("VACUUM;")?;
         self.persist()?;
@@ -434,7 +436,13 @@ impl Store {
         let new_seal = seal::seal_for(new_passphrase);
         let data = self.conn.serialize(MAIN_DB)?;
         let bytes = seal::seal(&new_seal, &data);
-        self.write_sealed_checked(path, &bytes)?;
+        if self.disk_changed()? {
+            let conflict_path = conflict_snapshot_path(path);
+            crate::file_mode::save_bytes(&conflict_path, &bytes)?;
+            return Err(Error::SyncConflict { conflict_path });
+        }
+        crate::file_mode::save_bytes(path, &bytes)?;
+        self.last_disk_hash.set(Some(sha256_bytes(&bytes)));
         self.seal = Some(new_seal);
         Ok(())
     }
@@ -517,8 +525,7 @@ impl Store {
             let id = tx.last_insert_rowid();
             index_in(&tx, id, source, &title, &tags)?;
         }
-        tx.commit()?;
-        self.persist()?;
+        self.commit_or_conflict(tx)?;
         Ok(sources.len())
     }
 
@@ -533,6 +540,32 @@ impl Store {
                 id: r.id,
                 title: r.title,
                 score: r.score,
+            })
+            .collect())
+    }
+
+    /// Single-query detailed FTS5 search returning full [`ListedNote`] metadata and score.
+    pub fn search_detailed(
+        &self,
+        query: &str,
+        limit: usize,
+        now: f64,
+    ) -> Result<Vec<(ListedNote, f64)>> {
+        Ok(self
+            .ranked_notes(query, limit, now)?
+            .into_iter()
+            .map(|r| {
+                let snippet = note::snippet(&r.source);
+                (
+                    ListedNote {
+                        id: r.id,
+                        title: r.title,
+                        tags: r.tags,
+                        updated_at: r.updated_at,
+                        snippet,
+                    },
+                    r.score,
+                )
             })
             .collect())
     }
@@ -625,6 +658,41 @@ impl Store {
         Ok(report == "ok")
     }
 
+    fn disk_changed(&self) -> Result<bool> {
+        let (Some(path), Some(expected)) = (&self.path, self.last_disk_hash.get()) else {
+            return Ok(false);
+        };
+        let Some(actual) = sha256_file(path)? else {
+            return Ok(false);
+        };
+        Ok(actual != expected)
+    }
+
+    fn write_conflict_snapshot(&self, override_seal: Option<&seal::Sealed>) -> Result<()> {
+        let Some(path) = self.path.as_deref() else {
+            return Err(Error::NoFile);
+        };
+        let Some(sealed) = override_seal.or(self.seal.as_ref()) else {
+            return Err(Error::NoFile);
+        };
+        let data = self.conn.serialize(MAIN_DB)?;
+        let bytes = seal::seal(sealed, &data);
+        let conflict_path = conflict_snapshot_path(path);
+        crate::file_mode::save_bytes(&conflict_path, &bytes)?;
+        Err(Error::SyncConflict { conflict_path })
+    }
+
+    fn commit_or_conflict(&self, tx: rusqlite::Transaction<'_>) -> Result<()> {
+        if self.disk_changed()? {
+            let err = self.write_conflict_snapshot(None);
+            let _ = tx.rollback();
+            return err;
+        }
+        tx.commit()?;
+        self.persist()?;
+        Ok(())
+    }
+
     /// Seals the whole database and atomically replaces the file at rest: the
     /// decrypted database lives only in this connection, so every save re-seals it — a
     /// fresh nonce every write — through a sibling temp file renamed over, so a store is
@@ -635,20 +703,8 @@ impl Store {
         };
         let data = self.conn.serialize(MAIN_DB)?;
         let bytes = seal::seal(sealed, &data);
-        self.write_sealed_checked(path, &bytes)
-    }
-
-    fn write_sealed_checked(&self, path: &Path, bytes: &[u8]) -> Result<()> {
-        if let Some(expected) = self.last_disk_hash.get()
-            && let Ok(disk_bytes) = std::fs::read(path)
-            && sha256_bytes(&disk_bytes) != expected
-        {
-            let conflict_path = conflict_snapshot_path(path);
-            crate::file_mode::save_bytes(&conflict_path, bytes)?;
-            return Err(Error::SyncConflict { conflict_path });
-        }
-        crate::file_mode::save_bytes(path, bytes)?;
-        self.last_disk_hash.set(Some(sha256_bytes(bytes)));
+        crate::file_mode::save_bytes(path, &bytes)?;
+        self.last_disk_hash.set(Some(sha256_bytes(&bytes)));
         Ok(())
     }
 
@@ -699,6 +755,17 @@ fn sha256_bytes(bytes: &[u8]) -> [u8; 32] {
     hasher.finalize().into()
 }
 
+fn sha256_file(path: &Path) -> std::io::Result<Option<[u8; 32]>> {
+    let mut file = match std::fs::File::open(path) {
+        Ok(f) => f,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    let mut hasher = Sha256::new();
+    std::io::copy(&mut file, &mut hasher)?;
+    Ok(Some(hasher.finalize().into()))
+}
+
 fn conflict_snapshot_path(path: &Path) -> PathBuf {
     let dir = path.parent().unwrap_or_else(|| Path::new(""));
     let stem = path
@@ -729,7 +796,10 @@ fn index_in(conn: &Connection, id: NoteId, source: &str, title: &str, tags: &str
     Ok(())
 }
 
-fn acquire_store_lock(path: &Path) -> Result<std::fs::File> {
+/// Computes a deterministic 16-hex-char identifier for `path` (normalized via
+/// `canonicalize` + `current_dir()` fallback) so lock files and OS keyring entries
+/// scope consistently per store file.
+pub fn canonical_store_id(path: &Path) -> String {
     let normalized = if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
         if let Ok(canon) = std::fs::canonicalize(parent) {
             match path.file_name() {
@@ -758,6 +828,11 @@ fn acquire_store_lock(path: &Path) -> Result<std::fs::File> {
         use std::fmt::Write as _;
         let _ = write!(hex, "{b:02x}");
     }
+    hex
+}
+
+fn acquire_store_lock(path: &Path) -> Result<std::fs::File> {
+    let hex = canonical_store_id(path);
     let lock_path = std::env::temp_dir().join(format!("tabula-store-{hex}.lock"));
     let file = std::fs::OpenOptions::new()
         .read(true)
@@ -772,7 +847,7 @@ fn acquire_store_lock(path: &Path) -> Result<std::fs::File> {
     }
 }
 
-fn collect_referenced_asset_ids(source: &str, out: &mut HashSet<String>) {
+pub(crate) fn collect_referenced_asset_ids(source: &str, out: &mut HashSet<String>) {
     let mut rest = source;
     while let Some(pos) = rest.find(ASSET_URI_PREFIX) {
         let after = &rest[pos + ASSET_URI_PREFIX.len()..];

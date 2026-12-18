@@ -665,6 +665,11 @@ fn sequential_saves_succeed_and_external_modification_writes_conflict_snapshot()
         "external file on disk must not be overwritten"
     );
     assert!(conflict_path.is_file(), "conflict snapshot was written");
+    assert_eq!(
+        store.note_count().expect("note count"),
+        1,
+        "in-memory store must roll back on conflict rather than diverging"
+    );
 
     drop(store);
     let recovered = Store::open(&conflict_path, PASSPHRASE).expect("conflict snapshot opens");

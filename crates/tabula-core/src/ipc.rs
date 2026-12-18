@@ -5,10 +5,10 @@
 //! [`IpcClient`] live here in `tabula-core` so both the GUI server and CLI/test clients share
 //! one exact schema.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{self, BufRead, BufReader, Write};
 use std::os::fd::AsRawFd;
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{DirBuilderExt, FileTypeExt, MetadataExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -142,6 +142,11 @@ pub struct ActiveNoteSummary {
     pub title: String,
 }
 
+/// Rounds an `f32` opacity to two decimal places as `f64` for clean JSON serialization.
+pub fn round_opacity(v: f32) -> f64 {
+    ((f64::from(v)) * 100.0).round() / 100.0
+}
+
 /// Result of `store.status`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct StatusResult {
@@ -151,7 +156,7 @@ pub struct StatusResult {
     pub note_count: Option<u64>,
     pub theme: Option<String>,
     pub glass: Option<bool>,
-    pub glass_opacity: Option<f32>,
+    pub glass_opacity: Option<f64>,
 }
 
 /// Summary row returned by `notes.list`.
@@ -202,7 +207,7 @@ pub struct NoteDetail {
 pub struct AppearanceDto {
     pub theme: String,
     pub glass: bool,
-    pub glass_opacity: f32,
+    pub glass_opacity: f64,
 }
 
 /// Target note identifier (`i64` id or `"active"`).
@@ -327,7 +332,7 @@ fn default_markdown() -> String {
 pub fn parse_params<T: DeserializeOwned>(
     params: &serde_json::Value,
 ) -> Result<T, (ErrorCode, String)> {
-    serde_json::from_value(params.clone()).map_err(|e| (ErrorCode::InvalidParams, e.to_string()))
+    T::deserialize(params).map_err(|e| (ErrorCode::InvalidParams, e.to_string()))
 }
 
 /// Maps a [`crate::StoreError`] to an IPC [`ErrorCode`] + human message.
@@ -347,16 +352,34 @@ pub fn map_store_error(err: crate::StoreError) -> (ErrorCode, String) {
     }
 }
 
+fn format_yaml_tag(raw: &str) -> Option<String> {
+    let clean = raw.replace(['\r', '\n'], " ");
+    let trimmed = clean.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let needs_quote = trimmed.chars().any(|c| {
+        c.is_whitespace() || matches!(c, ',' | '[' | ']' | '{' | '}' | ':' | '#' | '"' | '\'')
+    });
+    if needs_quote {
+        let escaped = trimmed.replace('\\', "\\\\").replace('"', "\\\"");
+        Some(format!("\"{escaped}\""))
+    } else {
+        Some(trimmed.to_owned())
+    }
+}
+
 /// Builds raw Markdown source from [`CreateParams`].
 pub fn build_new_note_source(params: &CreateParams) -> String {
-    let tags: Vec<&str> = params
+    let tags: Vec<String> = params
         .tags
         .iter()
-        .map(|s| s.trim())
-        .filter(|s| !s.is_empty())
+        .filter_map(|s| format_yaml_tag(s))
         .collect();
+    let has_frontmatter =
+        params.content.starts_with("---\n") || params.content.starts_with("---\r\n");
     let mut out = String::new();
-    if !tags.is_empty() {
+    if !tags.is_empty() && !has_frontmatter {
         out.push_str("---\ntags: [");
         out.push_str(&tags.join(", "));
         out.push_str("]\n---\n\n");
@@ -415,21 +438,14 @@ pub fn export_note(
             crate::export::save(dest, source).map_err(|e| (ErrorCode::Internal, e.to_string()))
         }
         "pdf" => {
+            let mut ids = HashSet::new();
+            crate::store::collect_referenced_asset_ids(source, &mut ids);
             let mut assets = HashMap::new();
-            let mut rest = source;
-            while let Some(pos) = rest.find(crate::ASSET_URI_PREFIX) {
-                let after = &rest[pos + crate::ASSET_URI_PREFIX.len()..];
-                let end = after
-                    .find(|c: char| c.is_whitespace() || matches!(c, ')' | '"' | '\'' | '>' | ']'))
-                    .unwrap_or(after.len());
-                if end > 0 {
-                    let id = &after[..end];
+            for id in ids {
+                if let Some(asset) = store.load_asset(&id).map_err(map_store_error)? {
                     let url = format!("{}{id}", crate::ASSET_URI_PREFIX);
-                    if let Ok(Some(asset)) = store.load_asset(id) {
-                        assets.insert(url, asset.bytes);
-                    }
+                    assets.insert(url, asset.bytes);
                 }
-                rest = &after[end..];
             }
             let bytes = crate::pdf::compile_with_assets(source, pdf_fonts, &assets)
                 .map_err(|e| (ErrorCode::Internal, e.to_string()))?;
@@ -461,12 +477,19 @@ pub fn execute_store_op(
     match op {
         "notes.list" => {
             let p: ListParams = parse_params(params)?;
-            let limit = p.limit.unwrap_or(100).min(1000) as usize;
-            let offset = p.offset.unwrap_or(0) as usize;
+            let limit = usize::try_from(p.limit.unwrap_or(100).min(1000)).unwrap_or(1000);
+            let offset = usize::try_from(p.offset.unwrap_or(0)).unwrap_or(usize::MAX);
             let tag_filter = p.tag.as_deref().map(str::trim).filter(|s| !s.is_empty());
             let query = p.query.as_deref().map(str::trim).filter(|s| !s.is_empty());
             let rows = match query {
-                Some(q) => store.filter_notes(q, limit + offset, now),
+                Some(q) => {
+                    let fetch_limit = if tag_filter.is_some() {
+                        usize::MAX
+                    } else {
+                        limit.saturating_add(offset)
+                    };
+                    store.filter_notes(q, fetch_limit, now)
+                }
                 None => store.list_notes(),
             }
             .map_err(map_store_error)?;
@@ -491,23 +514,21 @@ pub fn execute_store_op(
         }
         "notes.search" => {
             let p: SearchParams = parse_params(params)?;
-            let limit = p.limit.unwrap_or(20).min(200) as usize;
+            let limit = usize::try_from(p.limit.unwrap_or(20).min(200)).unwrap_or(200);
             let hits = store
-                .search(&p.query, limit, now)
+                .search_detailed(&p.query, limit, now)
                 .map_err(map_store_error)?;
-            let mut out = Vec::with_capacity(hits.len());
-            for hit in hits {
-                if let Ok(Some(s)) = store.note_summary(hit.id) {
-                    out.push(SearchHitDto {
-                        id: hit.id,
-                        title: s.title,
-                        snippet: s.snippet,
-                        tags: split_tags(&s.tags),
-                        updated_at: s.updated_at,
-                        score: hit.score,
-                    });
-                }
-            }
+            let out: Vec<SearchHitDto> = hits
+                .into_iter()
+                .map(|(s, score)| SearchHitDto {
+                    id: s.id,
+                    title: s.title,
+                    snippet: s.snippet,
+                    tags: split_tags(&s.tags),
+                    updated_at: s.updated_at,
+                    score,
+                })
+                .collect();
             Ok(serde_json::json!({ "hits": out }))
         }
         "notes.get" => {
@@ -546,7 +567,7 @@ pub fn execute_store_op(
                 source: if p.include_source { raw } else { None },
                 headings,
             };
-            Ok(serde_json::to_value(detail).unwrap())
+            serde_json::to_value(detail).map_err(|e| (ErrorCode::Internal, e.to_string()))
         }
         "notes.create" => {
             let p: CreateParams = parse_params(params)?;
@@ -637,29 +658,54 @@ pub fn default_socket_path() -> PathBuf {
 
 /// Binds a user-private (`0700` dir, `0600` socket) Unix listener at `path`.
 ///
-/// If a socket file already exists at `path`, probes it with `connect()`: if a live
+/// If a Unix socket already exists at `path`, probes it with `connect()`: if a live
 /// instance answers, returns [`io::ErrorKind::AddrInUse`]; otherwise removes the stale
-/// socket file and binds cleanly.
+/// socket and binds cleanly. Non-socket files at `path` are never unlinked.
 pub fn bind_socket(path: &Path) -> io::Result<UnixListener> {
     if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
-        std::fs::create_dir_all(parent)?;
-        let _ = std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700));
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(parent)?;
+        let meta = std::fs::symlink_metadata(parent)?;
+        // SAFETY: `geteuid` is always safe.
+        let my_uid = unsafe { libc::geteuid() };
+        if meta.uid() != my_uid {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                format!(
+                    "socket directory {} is not owned by uid {my_uid}",
+                    parent.display()
+                ),
+            ));
+        }
+        std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700))?;
     }
-    if path.exists() {
-        match UnixStream::connect(path) {
-            Ok(_) => {
+    match std::fs::symlink_metadata(path) {
+        Ok(meta) => {
+            if !meta.file_type().is_socket() {
                 return Err(io::Error::new(
-                    io::ErrorKind::AddrInUse,
-                    format!("another tabula instance is listening at {}", path.display()),
+                    io::ErrorKind::AlreadyExists,
+                    format!("refusing to remove non-socket path {}", path.display()),
                 ));
             }
-            Err(_) => {
-                let _ = std::fs::remove_file(path);
+            match UnixStream::connect(path) {
+                Ok(_) => {
+                    return Err(io::Error::new(
+                        io::ErrorKind::AddrInUse,
+                        format!("another tabula instance is listening at {}", path.display()),
+                    ));
+                }
+                Err(_) => {
+                    std::fs::remove_file(path)?;
+                }
             }
         }
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e),
     }
     let listener = UnixListener::bind(path)?;
-    let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
     Ok(listener)
 }
 
@@ -697,7 +743,14 @@ pub fn verify_peer_uid(stream: &UnixStream) -> io::Result<()> {
         }
     }
     #[cfg(not(target_os = "linux"))]
-    let _ = stream;
+    {
+        let _ = stream;
+        return Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "peer uid verification requires Linux SO_PEERCRED",
+        ));
+    }
+    #[cfg(target_os = "linux")]
     Ok(())
 }
 
@@ -798,8 +851,7 @@ impl IpcClient {
         if !resp.ok {
             let msg = resp
                 .error
-                .map(|e| e.message)
-                .unwrap_or_else(|| "subscribe failed".to_owned());
+                .map_or_else(|| "subscribe failed".to_owned(), |e| e.message);
             return Err(ClientError::Protocol(msg));
         }
         self.reader
@@ -822,16 +874,19 @@ impl Iterator for EventStream {
 
     fn next(&mut self) -> Option<Self::Item> {
         let mut line = String::new();
-        match self.reader.read_line(&mut line) {
-            Ok(0) => None,
-            Ok(_) => {
-                let trimmed = line.trim();
-                if trimmed.is_empty() {
-                    return self.next();
+        loop {
+            line.clear();
+            match self.reader.read_line(&mut line) {
+                Ok(0) => return None,
+                Ok(_) => {
+                    let trimmed = line.trim();
+                    if trimmed.is_empty() {
+                        continue;
+                    }
+                    return Some(serde_json::from_str::<Event>(trimmed).map_err(ClientError::Json));
                 }
-                Some(serde_json::from_str::<Event>(trimmed).map_err(ClientError::Json))
+                Err(e) => return Some(Err(ClientError::Io(e))),
             }
-            Err(e) => Some(Err(ClientError::Io(e))),
         }
     }
 }
