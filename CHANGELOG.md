@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.3](https://github.com/RazorSiM/tabula/compare/v0.1.2...v0.1.3) - 2026-12-24
+
+### Fixed
+
+- harden IPC, sync-conflict rollback, keyring eviction, and Noctalia plugin ([#6](https://github.com/RazorSiM/tabula/pull/6))
+
 ## [0.1.2](https://github.com/RazorSiM/tabula/compare/v0.1.1...v0.1.2) - 2026-12-18
 
 ### Added
