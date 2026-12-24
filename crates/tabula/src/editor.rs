@@ -289,6 +289,7 @@ pub struct Editor {
     pub store: Option<tabula_core::Store>,
     pub lock: Option<LockPrompt>,
     pub dirty: bool,
+    pub sync_conflicted: bool,
     /// The note layout from the last paint — content coordinates. All mouse
     /// mapping, vertical motion and tests run on it.
     pub last_layout: Option<Rc<NoteLayout>>,
@@ -345,6 +346,7 @@ impl Editor {
             store,
             lock,
             dirty: false,
+            sync_conflicted: false,
             last_layout: None,
             last_bounds: None,
             scroll_y: px(0.),
@@ -444,7 +446,7 @@ impl Editor {
         cx: &mut Context<Self>,
     ) -> Self {
         let noctalia = crate::noctalia::load_noctalia();
-        let (source, buffer, mut store, lock, mut status_echo) = match file_arg {
+        let (source, buffer, store, lock, status_echo) = match file_arg {
             Some((source, path)) => (source, BufferMode::File(path), None, None, None),
             None => {
                 let sealed = store_path
@@ -499,14 +501,14 @@ impl Editor {
             source,
             buffer,
             store_path,
-            store.take(),
+            store,
             lock,
             cfg,
             noctalia,
             config_path,
             cx,
         );
-        editor.status_echo = status_echo.take();
+        editor.status_echo = status_echo;
         editor.sync_images(cx);
         editor.reset_caret_blink(cx);
         editor.start_noctalia_watcher(cx);
@@ -671,6 +673,7 @@ impl Editor {
         self.model = model;
         self.buffer = buffer;
         self.dirty = dirty;
+        self.sync_conflicted = false;
         self.title = Self::derive_title(&self.model);
         self.scroll_y = px(0.);
         self.reveal_caret = true;
@@ -685,6 +688,25 @@ impl Editor {
                 serde_json::json!({ "id": id, "title": self.title.to_string() }),
             );
         }
+        self.sync_images(cx);
+        self.reset_caret_blink(cx);
+        cx.notify();
+    }
+
+    /// Replaces the active buffer's text in place (preserving undo history, scroll, and
+    /// overlays, without emitting `note.opened`).
+    pub(crate) fn replace_buffer_in_place(
+        &mut self,
+        updated: String,
+        caret: usize,
+        cx: &mut Context<Self>,
+    ) {
+        self.autosave_task = None;
+        self.model.replace_all(&updated, caret);
+        self.dirty = false;
+        self.sync_conflicted = false;
+        self.title = Self::derive_title(&self.model);
+        self.reveal_caret = true;
         self.sync_images(cx);
         self.reset_caret_blink(cx);
         cx.notify();
@@ -1410,12 +1432,19 @@ impl Editor {
         self.autosave_task = None;
         self.image_cache.clear();
         self.store = None;
-        if let Some(path) = self.store_path.as_deref() {
-            let _ = crate::keyring::evict_passphrase(path);
+        if self.keyring_enabled
+            && let Some(path) = self.store_path.clone()
+        {
+            cx.background_executor()
+                .spawn(async move {
+                    let _ = crate::keyring::evict_passphrase(&path);
+                })
+                .detach();
         }
         self.model = EditorModel::new("");
         self.buffer = BufferMode::Store { note_id: None };
         self.dirty = false;
+        self.sync_conflicted = false;
         self.title = Self::derive_title(&self.model);
         self.scroll_y = px(0.);
         self.status_echo = None;
@@ -1425,11 +1454,42 @@ impl Editor {
         self.open_unlock_prompt(false, PendingSurface::FocusMode, cx);
     }
 
+    /// Synchronous lock variant used by IPC `store.lock` so locked-keyring eviction
+    /// failures are surfaced cleanly to the caller.
+    pub fn lock_store_sync(&mut self, cx: &mut Context<Self>) -> Result<(), String> {
+        if self.lock.is_some() || self.store.is_none() || self.store_path.is_none() {
+            return Ok(());
+        }
+        self.flush_and_gc();
+        self.autosave_task = None;
+        self.image_cache.clear();
+        self.store = None;
+        let evict_res = if self.keyring_enabled
+            && let Some(path) = self.store_path.as_deref()
+        {
+            crate::keyring::evict_passphrase(path)
+        } else {
+            Ok(())
+        };
+        self.model = EditorModel::new("");
+        self.buffer = BufferMode::Store { note_id: None };
+        self.dirty = false;
+        self.sync_conflicted = false;
+        self.title = Self::derive_title(&self.model);
+        self.scroll_y = px(0.);
+        self.status_echo = None;
+        self.overlay = Overlay::None;
+        self.outline_open = false;
+        self.emit_ipc_event("store.locked", serde_json::json!({}));
+        self.open_unlock_prompt(false, PendingSurface::FocusMode, cx);
+        evict_res
+    }
+
     fn start_rekey(&mut self, cx: &mut Context<Self>) {
         if self.lock.is_some() || !self.store.as_ref().is_some_and(|s| s.path().is_some()) {
             return;
         }
-        self.flush();
+        let _ = self.flush();
         self.overlay = Overlay::None;
         self.lock = Some(LockPrompt {
             choosing: true,
@@ -1604,11 +1664,11 @@ impl Editor {
             return;
         }
         if self.store.is_none() {
-            self.flush();
+            let _ = self.flush();
             self.open_unlock_prompt(true, PendingSurface::NewNote, cx);
             return;
         }
-        self.flush();
+        let _ = self.flush();
         self.load_buffer(
             initial_source.to_owned(),
             BufferMode::Store { note_id: None },
@@ -1905,7 +1965,7 @@ impl Editor {
             return;
         }
 
-        let passphrase = lock.first.clone();
+        let passphrase = crate::keyring::SecretPassphrase::new(lock.first.clone());
         let then = lock.then;
         let is_rekey = lock.rekey;
         if is_rekey {
@@ -1916,9 +1976,14 @@ impl Editor {
             match rekey_res {
                 Ok(()) => {
                     if self.keyring_enabled
-                        && let Some(path) = self.store_path.as_deref()
+                        && let Some(path) = self.store_path.clone()
                     {
-                        let _ = crate::keyring::save_passphrase(path, &passphrase);
+                        let pw = crate::keyring::SecretPassphrase::new(passphrase.to_string());
+                        cx.background_executor()
+                            .spawn(async move {
+                                let _ = crate::keyring::save_passphrase(&path, &pw);
+                            })
+                            .detach();
                     }
                     if let Some(lock) = &mut self.lock {
                         lock.first.clear();
@@ -1928,6 +1993,27 @@ impl Editor {
                     }
                     self.lock = None;
                     self.status_echo = Some(("passphrase".to_owned(), "updated".to_owned()));
+                    self.reset_caret_blink(cx);
+                    cx.notify();
+                }
+                Err(tabula_core::StoreError::SyncConflict { conflict_path }) => {
+                    let name = conflict_path
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .unwrap_or("conflict.db")
+                        .to_owned();
+                    if let Some(lock) = &mut self.lock {
+                        lock.first.clear();
+                        if let Some(again) = &mut lock.again {
+                            again.clear();
+                        }
+                    }
+                    self.lock = None;
+                    self.sync_conflicted = true;
+                    self.status_echo = Some((
+                        "sync conflict".to_owned(),
+                        format!("re-keyed snapshot saved to {name}"),
+                    ));
                     self.reset_caret_blink(cx);
                     cx.notify();
                 }
@@ -1955,10 +2041,16 @@ impl Editor {
         match result {
             Ok(store) => {
                 self.store = Some(store);
+                self.sync_conflicted = false;
                 if self.keyring_enabled
-                    && let Some(path) = self.store_path.as_deref()
+                    && let Some(path) = self.store_path.clone()
                 {
-                    let _ = crate::keyring::save_passphrase(path, &passphrase);
+                    let pw = crate::keyring::SecretPassphrase::new(passphrase.to_string());
+                    cx.background_executor()
+                        .spawn(async move {
+                            let _ = crate::keyring::save_passphrase(&path, &pw);
+                        })
+                        .detach();
                 }
                 if let Some(lock) = &mut self.lock {
                     lock.first.clear();
@@ -2141,7 +2233,7 @@ impl Editor {
                     self.toggle_folding(cx);
                 }
                 PaletteCommand::Backup => {
-                    self.flush();
+                    let _ = self.flush();
                     if let Some(store) = &self.store {
                         match store.backup(now_secs()) {
                             Ok(path) => {
@@ -2177,7 +2269,7 @@ impl Editor {
             return;
         }
         if let Some(id) = hit_id {
-            self.flush();
+            let _ = self.flush();
             if let Some(store) = &self.store
                 && let Ok(source) = store.note_source(id)
             {
@@ -2235,7 +2327,7 @@ impl Editor {
         if self.store.is_none() {
             return;
         }
-        self.flush();
+        let _ = self.flush();
         self.overlay = Overlay::None;
         let rx = cx.prompt_for_paths(PathPromptOptions {
             files: false,
@@ -2421,15 +2513,15 @@ impl Editor {
             return;
         }
         self.autosave_task = None;
-        self.flush();
+        let _ = self.flush();
         self.title = Self::derive_title(&self.model);
         cx.notify();
     }
 
     /// Flushes dirty buffer changes and prunes any unreferenced image blobs from the store.
     pub fn flush_and_gc(&mut self) {
-        self.flush();
-        if !self.dirty
+        if self.flush().is_ok()
+            && !self.dirty
             && matches!(self.buffer, BufferMode::Store { .. })
             && let Some(store) = &self.store
         {
@@ -2438,33 +2530,41 @@ impl Editor {
     }
 
     /// Flushes dirty buffer changes atomically to disk or the sealed store.
-    pub fn flush(&mut self) {
+    pub fn flush(&mut self) -> Result<(), tabula_core::StoreError> {
         if !self.dirty {
-            return;
+            return Ok(());
         }
         match &mut self.buffer {
             BufferMode::File(path) => {
                 match tabula_core::file_mode::save_source(path, &self.model.source) {
-                    Ok(()) => self.dirty = false,
+                    Ok(()) => {
+                        self.dirty = false;
+                        Ok(())
+                    }
                     Err(err) => {
                         eprintln!("save failed: {err}");
                         self.status_echo = Some(("save failed".to_owned(), err.to_string()));
+                        Err(tabula_core::StoreError::Io(err))
                     }
                 }
             }
             BufferMode::Store { note_id } => {
                 let Some(store) = &self.store else {
-                    return;
+                    return Err(tabula_core::StoreError::Locked);
                 };
                 let now = now_secs();
                 let mut saved_event = None;
-                match *note_id {
+                let res = match *note_id {
                     Some(id) => match store.update_note(id, &self.model.source, now) {
                         Ok(()) => {
                             self.dirty = false;
+                            self.sync_conflicted = false;
                             saved_event = Some(("note.saved", id));
+                            Ok(())
                         }
                         Err(tabula_core::StoreError::SyncConflict { conflict_path }) => {
+                            self.sync_conflicted = true;
+                            self.autosave_task = None;
                             let name = conflict_path
                                 .file_name()
                                 .and_then(|n| n.to_str())
@@ -2474,10 +2574,12 @@ impl Editor {
                                 "sync conflict".to_owned(),
                                 format!("saved snapshot to {name}"),
                             ));
+                            Err(tabula_core::StoreError::SyncConflict { conflict_path })
                         }
                         Err(err) => {
                             eprintln!("store update failed: {err}");
                             self.status_echo = Some(("save failed".to_owned(), err.to_string()));
+                            Err(err)
                         }
                     },
                     None if !self.model.source.is_empty() => {
@@ -2485,9 +2587,13 @@ impl Editor {
                             Ok(id) => {
                                 *note_id = Some(id);
                                 self.dirty = false;
+                                self.sync_conflicted = false;
                                 saved_event = Some(("note.created", id));
+                                Ok(())
                             }
                             Err(tabula_core::StoreError::SyncConflict { conflict_path }) => {
+                                self.sync_conflicted = true;
+                                self.autosave_task = None;
                                 let name = conflict_path
                                     .file_name()
                                     .and_then(|n| n.to_str())
@@ -2497,24 +2603,28 @@ impl Editor {
                                     "sync conflict".to_owned(),
                                     format!("saved snapshot to {name}"),
                                 ));
+                                Err(tabula_core::StoreError::SyncConflict { conflict_path })
                             }
                             Err(err) => {
                                 eprintln!("store save failed: {err}");
                                 self.status_echo =
                                     Some(("save failed".to_owned(), err.to_string()));
+                                Err(err)
                             }
                         }
                     }
                     None => {
                         self.dirty = false;
+                        Ok(())
                     }
-                }
+                };
                 if let Some((ev, id)) = saved_event {
                     self.emit_ipc_event(
                         ev,
                         serde_json::json!({ "id": id, "title": self.title.to_string() }),
                     );
                 }
+                res
             }
         }
     }
@@ -2595,7 +2705,7 @@ impl Editor {
         let Some(id) = id else {
             return;
         };
-        self.flush();
+        let _ = self.flush();
         if let Some(store) = &self.store
             && let Ok(source) = store.note_source(id)
         {
@@ -2610,7 +2720,7 @@ impl Editor {
     }
 
     pub fn export_to_path(&mut self, kind: ExportKind, dest: &Path) -> Result<(), String> {
-        self.flush();
+        let _ = self.flush();
         match kind {
             ExportKind::Markdown => {
                 tabula_core::export::save(dest, &self.model.source).map_err(|e| e.to_string())
@@ -2644,7 +2754,7 @@ impl Editor {
 
     pub(crate) fn trigger_export(&mut self, kind: ExportKind, cx: &mut Context<Self>) {
         self.overlay = Overlay::None;
-        self.flush();
+        let _ = self.flush();
         if kind == ExportKind::Markdown
             && let BufferMode::File(path) = &self.buffer
         {
@@ -2688,11 +2798,14 @@ impl Editor {
     }
 
     fn schedule_autosave(&mut self, cx: &mut Context<Self>) {
+        if self.sync_conflicted {
+            return;
+        }
         if matches!(self.buffer, BufferMode::File(_)) || self.store.is_some() {
             self.autosave_task = Some(cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(AUTOSAVE_DEBOUNCE).await;
                 this.update(cx, |editor, cx| {
-                    editor.flush();
+                    let _ = editor.flush();
                     cx.notify();
                 })
                 .ok();

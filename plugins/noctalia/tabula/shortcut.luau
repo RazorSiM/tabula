@@ -16,7 +16,7 @@ function update()
                 unlocked = data.state == "unlocked"
             end
         end
-        shortcut.setGlyph(unlocked and "file-text" or "lock")
+        shortcut.setIcon(unlocked and "file-text" or "lock", "lock")
         shortcut.setLabel("Tabula")
         shortcut.setActive(unlocked)
     end)

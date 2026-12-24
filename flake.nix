@@ -30,6 +30,7 @@
                 ./Cargo.toml
                 ./Cargo.lock
                 ./crates
+                ./plugins
               ];
             };
 
@@ -37,6 +38,7 @@
             cargoBuildFlags = [ "-p" "tabula" ];
 
             doCheck = true;
+            TABULA_NO_KEYRING = "1";
             FONTCONFIG_FILE = pkgs.makeFontsConf { fontDirectories = []; };
             RUST_FONTCONFIG_DLOPEN = "1";
 
@@ -48,7 +50,6 @@
             buildInputs = with pkgs; [
               libxkbcommon
               wayland
-              fontconfig
               oniguruma
               freetype
               sqlite
@@ -56,6 +57,8 @@
 
             postInstall = ''
               install -Dm644 crates/tabula/assets/icons/tabula.svg $out/share/icons/hicolor/scalable/apps/tabula.svg
+              mkdir -p $out/share/noctalia/plugins/tabula
+              cp -r plugins/noctalia/tabula/. $out/share/noctalia/plugins/tabula/
               install -Dm644 /dev/stdin $out/share/applications/tabula.desktop <<EOF
               [Desktop Entry]
               Name=Tabula
@@ -81,8 +84,21 @@
               platforms = [ "x86_64-linux" ];
             };
           };
+          noctalia-plugin = pkgs.stdenvNoCC.mkDerivation {
+            pname = "tabula-noctalia-plugin";
+            inherit version;
+            src = pkgs.lib.fileset.toSource {
+              root = ./.;
+              fileset = ./plugins/noctalia/tabula;
+            };
+            dontBuild = true;
+            installPhase = ''
+              mkdir -p $out/share/noctalia/plugins/tabula
+              cp -r plugins/noctalia/tabula/. $out/share/noctalia/plugins/tabula/
+            '';
+          };
         in {
-          inherit tabula;
+          inherit tabula noctalia-plugin;
           default = tabula;
         });
 
@@ -124,8 +140,8 @@
             # GPUI's Wayland backend and blade/Vulkan loader need runtime libraries;
             # NixOS+NVIDIA drivers live in /run/opengl-driver.
             shellHook = ''
-              export LD_LIBRARY_PATH="${pkgs.lib.makeLibraryPath [ pkgs.libxkbcommon pkgs.wayland pkgs.fontconfig pkgs.libglvnd pkgs.vulkan-loader ]}:/run/opengl-driver/lib:$LD_LIBRARY_PATH"
-              export XDG_DATA_DIRS="/run/opengl-driver/share:$XDG_DATA_DIRS"
+              export LD_LIBRARY_PATH="${pkgs.lib.makeLibraryPath [ pkgs.libxkbcommon pkgs.wayland pkgs.fontconfig pkgs.libglvnd pkgs.vulkan-loader ]}:/run/opengl-driver/lib''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+              export XDG_DATA_DIRS="/run/opengl-driver/share''${XDG_DATA_DIRS:+:$XDG_DATA_DIRS}"
               # gpui's fontconfig backend (zed-font-kit → yeslogic-fontconfig-sys)
               # builds as pure dlopen, like Zed's own build: no pkg-config,
               # no headers needed at build time.

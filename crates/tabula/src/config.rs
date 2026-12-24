@@ -1,4 +1,4 @@
-//! App config under the XDG config home (`theme = <id>`).
+//! App config under the XDG config home (`theme`, `font_scale`, `glass`, `glass_opacity`, `folding`, `keyring`, `ipc`).
 
 use std::path::{Path, PathBuf};
 

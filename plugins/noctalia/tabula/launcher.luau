@@ -92,9 +92,17 @@ function onActivate(id)
         noctalia.runAsync("tabula &")
     elseif id:sub(1, 7) == "create:" then
         local text = id:sub(8)
-        noctalia.runAsync({ "tabula", "ctl", "new", "--title", text, "--open", "--focus" })
+        noctalia.runAsync({ "tabula", "ctl", "new", "--title", text, "--open", "--focus" }, function(res)
+            if res and res.exitCode == 2 then
+                noctalia.runAsync("tabula &")
+            end
+        end)
     elseif id:sub(1, 5) == "open:" then
         local note_id = id:sub(6)
-        noctalia.runAsync({ "tabula", "ctl", "open", note_id })
+        noctalia.runAsync({ "tabula", "ctl", "open", note_id }, function(res)
+            if res and res.exitCode == 2 then
+                noctalia.runAsync("tabula &")
+            end
+        end)
     end
 end

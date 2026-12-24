@@ -14,6 +14,10 @@
 //!   paint, driven from source ranges.
 //! - [`theme`] — the Leaf canvas's authored token rows and glass depth helpers.
 //! - [`noctalia`] — live Noctalia desktop palette loader & fingerprint watcher.
+//! - [`config`] — XDG app config (`theme`, `font_scale`, `glass`, `glass_opacity`, `folding`, `keyring`, `ipc`).
+//! - [`ctl`] — `tabula ctl` CLI client with cold OS-keyring fallback.
+//! - [`ipc`] — GPUI Unix socket IPC server, event bus, and request dispatcher.
+//! - [`keyring`] — OS Secret Service (`org.freedesktop.secrets`) integration via `oo7`.
 //! - [`syntax`] — authored fence colors (the canvas's `--color-syn-*` roles).
 
 pub mod config;

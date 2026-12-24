@@ -26,16 +26,34 @@ function render()
             ui.button({
                 text = statusState.running and "Focus" or "Launch",
                 variant = "primary",
-                onClick = "onFocusOrLaunch",
+                onClick = function()
+                    if statusState.running then
+                        noctalia.runAsync({ "tabula", "ctl", "focus" })
+                    else
+                        noctalia.runAsync("tabula &")
+                    end
+                    panel.close()
+                end,
             }),
             ui.button({
                 text = "New Note",
-                onClick = "onNewNote",
+                onClick = function()
+                    noctalia.runAsync({ "tabula", "ctl", "new", "--open", "--focus" }, function(res)
+                        if res and res.exitCode == 2 then
+                            noctalia.runAsync("tabula &")
+                        end
+                    end)
+                    panel.close()
+                end,
             }),
             ui.button({
                 text = "Lock",
                 variant = "ghost",
-                onClick = "onLock",
+                onClick = function()
+                    noctalia.runAsync({ "tabula", "ctl", "lock" }, function()
+                        refresh()
+                    end)
+                end,
             }),
         }),
         ui.separator({}),
@@ -50,10 +68,18 @@ function render()
             if idx > 10 then
                 break
             end
+            local noteId = tostring(note.id)
             table.insert(children, ui.button({
                 text = note.title or "(untitled)",
                 variant = "ghost",
-                onClick = "onOpenNote_" .. tostring(note.id),
+                onClick = function()
+                    noctalia.runAsync({ "tabula", "ctl", "open", noteId }, function(res)
+                        if res and res.exitCode == 2 then
+                            noctalia.runAsync("tabula &")
+                        end
+                    end)
+                    panel.close()
+                end,
             }))
         end
     end
@@ -61,7 +87,7 @@ function render()
     panel.render(ui.column({ gap = 10, padding = 16, align = "stretch" }, children))
 end
 
-local function refresh()
+function refresh()
     noctalia.runAsync({ "tabula", "ctl", "status", "--json" }, function(res)
         local st = res and decodeJson(res.stdout)
         if st then
@@ -86,36 +112,3 @@ function onOpen(_context)
     render()
     refresh()
 end
-
-function onFocusOrLaunch()
-    if statusState.running then
-        noctalia.runAsync({ "tabula", "ctl", "focus" })
-    else
-        noctalia.runAsync("tabula &")
-    end
-    panel.close()
-end
-
-function onNewNote()
-    noctalia.runAsync({ "tabula", "ctl", "new", "--open", "--focus" })
-    panel.close()
-end
-
-function onLock()
-    noctalia.runAsync({ "tabula", "ctl", "lock" }, function()
-        refresh()
-    end)
-end
-
-setmetatable(_G, {
-    __index = function(_, key)
-        if type(key) == "string" and key:sub(1, 11) == "onOpenNote_" then
-            local noteId = key:sub(12)
-            return function()
-                noctalia.runAsync({ "tabula", "ctl", "open", noteId })
-                panel.close()
-            end
-        end
-        return nil
-    end,
-})

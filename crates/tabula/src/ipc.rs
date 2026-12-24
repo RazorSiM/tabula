@@ -1,11 +1,11 @@
 //! GPUI-side Unix socket IPC server, event bus, and request dispatcher.
 
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use gpui::{Context, Window, WindowBackgroundAppearance};
 use serde_json::{Value, json};
@@ -13,12 +13,18 @@ use tabula_core::ipc::{
     ActiveNoteSummary, AppearanceDto, AppearanceParams, AppendParams, CreateParams, DeleteParams,
     ErrorCode, Event, OpenParams, OverlayParams, PROTOCOL_VERSION, Request, Response,
     SUPPORTED_OPS, StatusResult, UpdateParams, apply_append_or_prepend, bind_socket,
-    build_new_note_source, execute_store_op, map_store_error, parse_params, verify_peer_uid,
+    build_new_note_source, execute_store_op, map_store_error, parse_params, round_opacity,
+    verify_peer_uid,
 };
 
 use crate::config;
-use crate::editor::{BufferMode, Editor, Overlay, PaletteState};
+use crate::editor::{BufferMode, Editor, FindState, Overlay, PaletteState};
 use crate::theme::ThemeId;
+
+const MAX_LINE_BYTES: u64 = 16 * 1024 * 1024;
+const MAX_CONCURRENT_CLIENTS: usize = 32;
+const EVENT_CHANNEL_CAPACITY: usize = 64;
+const CLIENT_READ_TIMEOUT: Duration = Duration::from_secs(30);
 
 fn now_secs() -> f64 {
     SystemTime::now()
@@ -30,7 +36,7 @@ fn now_secs() -> f64 {
 /// Thread-safe fan-out bus for pushing [`Event`]s to `events.subscribe` clients.
 #[derive(Clone, Default)]
 pub struct IpcEventBus {
-    subscribers: Arc<Mutex<Vec<mpsc::Sender<Event>>>>,
+    subscribers: Arc<Mutex<Vec<mpsc::SyncSender<Event>>>>,
 }
 
 impl IpcEventBus {
@@ -39,7 +45,7 @@ impl IpcEventBus {
     }
 
     pub fn subscribe(&self) -> mpsc::Receiver<Event> {
-        let (tx, rx) = mpsc::channel();
+        let (tx, rx) = mpsc::sync_channel(EVENT_CHANNEL_CAPACITY);
         if let Ok(mut subs) = self.subscribers.lock() {
             subs.push(tx);
         }
@@ -53,7 +59,12 @@ impl IpcEventBus {
             data,
         };
         if let Ok(mut subs) = self.subscribers.lock() {
-            subs.retain(|tx| tx.send(ev.clone()).is_ok());
+            subs.retain(|tx| match tx.try_send(ev.clone()) {
+                Ok(()) => true,
+                Err(mpsc::TrySendError::Full(_)) | Err(mpsc::TrySendError::Disconnected(_)) => {
+                    false
+                }
+            });
         }
     }
 }
@@ -98,6 +109,8 @@ impl IpcServer {
     pub fn shutdown_and_cleanup(&self) {
         if !self.shutdown.swap(true, Ordering::SeqCst) {
             self.events.emit("app.closing", json!({}));
+            // Wake the blocking `accept()` in `accept_loop`, then remove the socket file.
+            let _ = UnixStream::connect(&self.socket_path);
             let _ = std::fs::remove_file(&self.socket_path);
         }
     }
@@ -109,12 +122,21 @@ impl Drop for IpcServer {
     }
 }
 
+struct ClientGuard(Arc<AtomicUsize>);
+
+impl Drop for ClientGuard {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
 fn accept_loop(
     listener: UnixListener,
     tx: async_channel::Sender<PendingRequest>,
     events: IpcEventBus,
     shutdown: Arc<AtomicBool>,
 ) {
+    let active_clients = Arc::new(AtomicUsize::new(0));
     for incoming in listener.incoming() {
         if shutdown.load(Ordering::SeqCst) {
             break;
@@ -125,11 +147,33 @@ fn accept_loop(
         if verify_peer_uid(&stream).is_err() {
             continue;
         }
+        let prev = active_clients.fetch_add(1, Ordering::AcqRel);
+        if prev >= MAX_CONCURRENT_CLIENTS {
+            active_clients.fetch_sub(1, Ordering::AcqRel);
+            continue;
+        }
+        let guard = ClientGuard(Arc::clone(&active_clients));
         let tx = tx.clone();
         let events = events.clone();
         let shutdown = Arc::clone(&shutdown);
-        std::thread::spawn(move || handle_client(stream, tx, events, shutdown));
+        std::thread::spawn(move || {
+            let _guard = guard;
+            handle_client(stream, tx, events, shutdown);
+        });
     }
+}
+
+fn read_capped_line<R: BufRead>(reader: &mut R, buf: &mut String) -> std::io::Result<usize> {
+    buf.clear();
+    let mut limited = reader.take(MAX_LINE_BYTES + 1);
+    let n = limited.read_line(buf)?;
+    if n as u64 > MAX_LINE_BYTES {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "request line exceeds maximum size",
+        ));
+    }
+    Ok(n)
 }
 
 fn handle_client(
@@ -138,6 +182,7 @@ fn handle_client(
     events: IpcEventBus,
     shutdown: Arc<AtomicBool>,
 ) {
+    let _ = stream.set_read_timeout(Some(CLIENT_READ_TIMEOUT));
     let Ok(mut writer) = stream.try_clone() else {
         return;
     };
@@ -147,10 +192,15 @@ fn handle_client(
         if shutdown.load(Ordering::SeqCst) {
             break;
         }
-        line.clear();
-        match reader.read_line(&mut line) {
-            Ok(0) | Err(_) => break,
+        match read_capped_line(&mut reader, &mut line) {
+            Ok(0) => break,
             Ok(_) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::InvalidData => {
+                let resp = Response::err(0, ErrorCode::InvalidParams, e.to_string());
+                let _ = write_json_line(&mut writer, &resp);
+                break;
+            }
+            Err(_) => break,
         }
         let trimmed = line.trim();
         if trimmed.is_empty() {
@@ -182,20 +232,21 @@ fn handle_client(
             break;
         }
 
+        let req_id = req.id;
         let (reply_tx, reply_rx) = mpsc::sync_channel(1);
         if tx
             .send_blocking(PendingRequest {
-                req: req.clone(),
+                req,
                 reply: reply_tx,
             })
             .is_err()
         {
-            let resp = Response::err(req.id, ErrorCode::Internal, "editor shutting down");
+            let resp = Response::err(req_id, ErrorCode::Internal, "editor shutting down");
             let _ = write_json_line(&mut writer, &resp);
             break;
         }
         let resp = reply_rx.recv().unwrap_or_else(|_| {
-            Response::err(req.id, ErrorCode::Internal, "editor dropped request")
+            Response::err(req_id, ErrorCode::Internal, "editor dropped request")
         });
         if write_json_line(&mut writer, &resp).is_err() {
             break;
@@ -225,68 +276,86 @@ fn result_or_err(id: u64, res: Result<Value, (ErrorCode, String)>) -> Response {
 }
 
 /// Dispatches one IPC [`Request`] against the live [`Editor`] on the GPUI main thread.
+///
+/// Returns `(response, should_quit)` so the caller can send the response to the socket
+/// client before exiting the GPUI event loop.
 pub fn dispatch_request(
     editor: &mut Editor,
     window: &mut Window,
     cx: &mut Context<Editor>,
-    req: Request,
-) -> Response {
+    req: &Request,
+) -> (Response, bool) {
     let id = req.id;
     let params = &req.params;
     match req.op.as_str() {
-        "system.hello" => Response::ok(
-            id,
-            json!({
-                "protocol_version": PROTOCOL_VERSION,
-                "app_version": env!("CARGO_PKG_VERSION"),
-                "pid": std::process::id(),
-                "capabilities": SUPPORTED_OPS,
-            }),
+        "system.hello" => (
+            Response::ok(
+                id,
+                json!({
+                    "protocol_version": PROTOCOL_VERSION,
+                    "app_version": env!("CARGO_PKG_VERSION"),
+                    "pid": std::process::id(),
+                    "capabilities": SUPPORTED_OPS,
+                }),
+            ),
+            false,
         ),
-        "store.status" => Response::ok(id, serde_json::to_value(build_status(editor)).unwrap()),
-        "store.lock" => {
-            editor.lock_store(cx);
-            Response::ok(id, json!({"locked": true}))
-        }
+        "store.status" => (
+            result_or_err(
+                id,
+                serde_json::to_value(build_status(editor))
+                    .map_err(|e| (ErrorCode::Internal, e.to_string())),
+            ),
+            false,
+        ),
+        "store.lock" => match editor.lock_store_sync(cx) {
+            Ok(()) => (Response::ok(id, json!({"locked": true})), false),
+            Err(msg) => (Response::err(id, ErrorCode::Internal, msg), false),
+        },
         "window.focus" => {
             window.activate_window();
             cx.activate(true);
-            Response::ok(id, json!({"focused": true}))
+            (Response::ok(id, json!({"focused": true})), false)
         }
         "window.quit" => {
             editor.flush_and_gc();
-            if let Some(srv) = editor.ipc_server.clone() {
-                srv.shutdown_and_cleanup();
-            } else {
-                editor.emit_ipc_event("app.closing", json!({}));
-            }
             window.remove_window();
-            cx.quit();
-            Response::ok(id, json!({"quitting": true}))
+            (Response::ok(id, json!({"quitting": true})), true)
         }
-        "ui.appearance" => result_or_err(id, handle_appearance(editor, window, cx, params)),
+        "ui.appearance" => (
+            result_or_err(id, handle_appearance(editor, window, cx, params)),
+            false,
+        ),
         _ => {
             if matches!(editor.buffer, BufferMode::File(_)) && editor.store.is_none() {
-                return Response::err(
-                    id,
-                    ErrorCode::UnsupportedInFileMode,
-                    "operation requires Store mode",
+                return (
+                    Response::err(
+                        id,
+                        ErrorCode::UnsupportedInFileMode,
+                        "operation requires Store mode",
+                    ),
+                    false,
                 );
             }
             if editor.lock.is_some() || editor.store.is_none() {
-                return Response::err(id, ErrorCode::Locked, "store is sealed");
+                return (
+                    Response::err(id, ErrorCode::Locked, "store is sealed"),
+                    false,
+                );
             }
             let res = match req.op.as_str() {
                 "notes.list" | "notes.search" | "notes.get" | "notes.export" => {
-                    let store = editor.store.as_ref().unwrap();
-                    execute_store_op(
-                        store,
-                        &req.op,
-                        params,
-                        active_note_id(editor),
-                        now_secs(),
-                        crate::fonts::EMBEDDED_FONTS,
-                    )
+                    editor.flush().map_err(map_store_error).and_then(|()| {
+                        let store = editor.store.as_ref().unwrap();
+                        execute_store_op(
+                            store,
+                            &req.op,
+                            params,
+                            active_note_id(editor),
+                            now_secs(),
+                            crate::fonts::EMBEDDED_FONTS,
+                        )
+                    })
                 }
                 "notes.open" => handle_notes_open(editor, window, cx, params),
                 "notes.create" => handle_notes_create(editor, window, cx, params),
@@ -297,7 +366,7 @@ pub fn dispatch_request(
                 "ui.overlay" => handle_overlay(editor, window, cx, params),
                 _ => Err((ErrorCode::InvalidParams, format!("unknown op '{}'", req.op))),
             };
-            result_or_err(id, res)
+            (result_or_err(id, res), false)
         }
     }
 }
@@ -330,7 +399,7 @@ fn build_status(editor: &Editor) -> StatusResult {
         note_count,
         theme: Some(editor.theme.name().to_owned()),
         glass: Some(editor.glass),
-        glass_opacity: Some(editor.glass_opacity),
+        glass_opacity: Some(round_opacity(editor.glass_opacity)),
     }
 }
 
@@ -342,7 +411,7 @@ fn handle_notes_open(
 ) -> Result<Value, (ErrorCode, String)> {
     let p: OpenParams = parse_params(params)?;
     let note_id = p.id.resolve(active_note_id(editor))?;
-    editor.flush();
+    editor.flush().map_err(map_store_error)?;
     let source = editor
         .store
         .as_ref()
@@ -350,11 +419,11 @@ fn handle_notes_open(
         .note_source(note_id)
         .map_err(map_store_error)?;
     let target_offset = p.heading.as_deref().and_then(|q| {
-        let q_lower = q.trim().to_ascii_lowercase();
+        let q_lower = q.trim().to_lowercase();
         let blocks = tabula_core::split_blocks(&source);
         tabula_core::headings(&blocks)
             .into_iter()
-            .find(|(_, h)| h.text.to_ascii_lowercase().contains(&q_lower))
+            .find(|(_, h)| h.text.to_lowercase().contains(&q_lower))
             .map(|(offset, _)| offset)
     });
     editor.load_buffer(
@@ -385,6 +454,9 @@ fn handle_notes_create(
     params: &Value,
 ) -> Result<Value, (ErrorCode, String)> {
     let p: CreateParams = parse_params(params)?;
+    if p.open {
+        editor.flush().map_err(map_store_error)?;
+    }
     let source = build_new_note_source(&p);
     let new_id = editor
         .store
@@ -396,7 +468,6 @@ fn handle_notes_create(
     editor.emit_ipc_event("note.created", json!({ "id": new_id, "title": title }));
 
     if p.open {
-        editor.flush();
         editor.load_buffer(
             source,
             BufferMode::Store {
@@ -425,17 +496,18 @@ fn handle_notes_append(
     let note_id = p.id.resolve(active)?;
     if active == Some(note_id) {
         let updated = apply_append_or_prepend(&editor.model.source, &p.text, p.newline, prepend);
-        editor.load_buffer(
-            updated,
-            BufferMode::Store {
-                note_id: Some(note_id),
-            },
-            true,
-            !prepend,
-            cx,
-        );
-        editor.flush();
-        return Ok(json!({ "id": note_id, "title": editor.title.to_string() }));
+        let store = editor
+            .store
+            .as_ref()
+            .ok_or((ErrorCode::Locked, "store is sealed".to_owned()))?;
+        store
+            .update_note(note_id, &updated, now_secs())
+            .map_err(map_store_error)?;
+        let caret = if prepend { 0 } else { updated.len() };
+        editor.replace_buffer_in_place(updated, caret, cx);
+        let val = json!({ "id": note_id, "title": editor.title.to_string() });
+        editor.emit_ipc_event("note.saved", val.clone());
+        return Ok(val);
     }
 
     let op = if prepend {
@@ -463,6 +535,9 @@ fn handle_notes_update(
     let p: UpdateParams = parse_params(params)?;
     let active = active_note_id(editor);
     let note_id = p.id.resolve(active)?;
+    if active == Some(note_id) {
+        editor.flush().map_err(map_store_error)?;
+    }
     let val = execute_store_op(
         editor.store.as_ref().unwrap(),
         "notes.update",
@@ -472,15 +547,7 @@ fn handle_notes_update(
         crate::fonts::EMBEDDED_FONTS,
     )?;
     if active == Some(note_id) {
-        editor.load_buffer(
-            p.source,
-            BufferMode::Store {
-                note_id: Some(note_id),
-            },
-            false,
-            false,
-            cx,
-        );
+        editor.replace_buffer_in_place(p.source, 0, cx);
     }
     editor.emit_ipc_event("note.saved", val.clone());
     Ok(val)
@@ -553,7 +620,7 @@ fn handle_overlay(
             cx.notify();
         }
         "find" => {
-            editor.overlay = Overlay::Find(Default::default());
+            editor.overlay = Overlay::Find(FindState::default());
             cx.notify();
         }
         other => {
@@ -601,6 +668,12 @@ fn handle_appearance(
         changed = true;
     }
     if let Some(opacity) = p.glass_opacity {
+        if !opacity.is_finite() {
+            return Err((
+                ErrorCode::InvalidParams,
+                "glass_opacity must be finite".to_owned(),
+            ));
+        }
         editor.glass_opacity = opacity.clamp(config::MIN_GLASS_OPACITY, config::MAX_GLASS_OPACITY);
         changed = true;
     }
@@ -612,9 +685,9 @@ fn handle_appearance(
     let dto = AppearanceDto {
         theme: editor.theme.name().to_owned(),
         glass: editor.glass,
-        glass_opacity: editor.glass_opacity,
+        glass_opacity: round_opacity(editor.glass_opacity),
     };
-    Ok(serde_json::to_value(dto).unwrap())
+    serde_json::to_value(dto).map_err(|e| (ErrorCode::Internal, e.to_string()))
 }
 
 #[cfg(test)]
@@ -629,18 +702,20 @@ mod tests {
         op: &str,
         params: Value,
     ) -> Response {
-        editor.update_in(cx, |ed, window, cx| {
-            dispatch_request(
-                ed,
-                window,
-                cx,
-                Request {
-                    id: 1,
-                    op: op.to_owned(),
-                    params,
-                },
-            )
-        })
+        editor
+            .update_in(cx, |ed, window, cx| {
+                dispatch_request(
+                    ed,
+                    window,
+                    cx,
+                    &Request {
+                        id: 1,
+                        op: op.to_owned(),
+                        params,
+                    },
+                )
+            })
+            .0
     }
 
     #[gpui::test]
@@ -649,12 +724,16 @@ mod tests {
         let db_path = dir.path().join("notes.db");
         let store = tabula_core::Store::open(&db_path, "pw").unwrap();
 
+        let bus = IpcEventBus::new();
+        let ev_rx = bus.subscribe();
+
         let (editor, cx) = cx.add_window_view(|_window, cx| {
             let mut ed = Editor::new("", None, cx);
             ed.store_path = Some(db_path.clone());
             ed.store = Some(store);
             ed.buffer = BufferMode::Store { note_id: None };
             ed.keyring_enabled = false;
+            ed.ipc_events = Some(bus.clone());
             ed
         });
 
@@ -682,7 +761,9 @@ mod tests {
         let hits = call(&editor, cx, "notes.search", json!({ "query": "Noctalia" }));
         assert_eq!(hits.result.unwrap()["hits"][0]["id"], note_id);
 
-        // Appending to the active note updates the live EditorModel buffer.
+        // Appending to the active note updates the live EditorModel buffer, preserves undo,
+        // and does not emit a spurious `note.opened`.
+        while ev_rx.try_recv().is_ok() {}
         let appended = call(
             &editor,
             cx,
@@ -690,9 +771,13 @@ mod tests {
             json!({ "id": "active", "text": "Second line" }),
         );
         assert!(appended.ok);
-        editor.read_with(cx, |ed, _| {
+        editor.update(cx, |ed, _| {
             assert!(ed.model.source.contains("Second line"));
+            assert!(ed.model.undo(), "undo history preserved after IPC append");
+            assert!(!ed.model.source.contains("Second line"));
         });
+        let emitted: Vec<_> = ev_rx.try_iter().map(|e| e.event).collect();
+        assert_eq!(emitted, vec!["note.saved"]);
 
         // Optimistic concurrency conflict on notes.update.
         let conflict = call(
